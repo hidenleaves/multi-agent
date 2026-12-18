@@ -1,6 +1,6 @@
 # multi-agent
 
-Based on [collab-cli](https://github.com/yinsang0910-star/collab-cli) (MIT). This development branch adds a TLS-authenticated coordinator, a worker and a persistent SQLite queue. Only resource queries and checksums of a locally configured file are enabled. Tested on loopback with separate processes. Physical multi-device execution and WorkBuddy automation remain unverified.
+Based on [collab-cli](https://github.com/yinsang0910-star/collab-cli) (MIT). This development branch adds a TLS-authenticated coordinator, a worker and a persistent SQLite queue. Native tools query resources and checksum a locally configured file. The [optional Windows MCP integration](docs/ADR-001-openclaw.md) supports read-only OpenClaw device.info. Tested on loopback with separate processes. Physical multi-device execution and WorkBuddy automation remain unverified.
 
 [Cluster setup and test report (中文)](P0.md) · Node.js 24 · OpenSSL 3
 
