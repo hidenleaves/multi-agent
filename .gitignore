@@ -1,3 +1,10 @@
 node_modules/
 *.tgz
 .npmrc
+*.key
+*.pem
+*.crt
+*.db
+*.db-wal
+*.db-shm
+*.db-journal
