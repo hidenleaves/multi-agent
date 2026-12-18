@@ -1,7 +1,8 @@
 import https from 'node:https';
 import fs from 'node:fs';
-import os from 'node:os';
-import { createHash, X509Certificate } from 'node:crypto';
+import { providers } from '../providers/registry.js';
+import { providerFor } from './tools.js';
+import { X509Certificate } from 'node:crypto';
 import { worker as runWorker } from './worker.js';
 import { submitDag } from './dag.js';
 import { Queue, tools } from './queue.js';
@@ -34,6 +35,10 @@ export function coordinator(config, queue) {
     try {
       if (req.method !== 'POST') throw Error('Invalid method');
       const fingerprint = req.socket.getPeerCertificate().fingerprint256;
+      if (req.url === '/v1/lease') {
+        const active=queue.active(fingerprint,await read(req));
+        return res.end(JSON.stringify({active}));
+      }
       if (req.url === '/v1/enroll') {
         const {code} = await read(req);
         return res.end(JSON.stringify(queue.enroll(fingerprint,code)));
@@ -49,8 +54,8 @@ export function coordinator(config, queue) {
   });
 }
 
-export function exchange(config, receipt) {
-  const capabilities = config.file ? tools : ['resources'];
+export async function exchange(config, receipt, registry=providers(config)) {
+  const capabilities = receipt ? registry.cachedCapabilities() : await registry.capabilities();
   return post(config,'/v1/poll',{capabilities,receipt});
 }
 
@@ -58,12 +63,12 @@ export function enroll(config, code) {
   return post(config,'/v1/enroll',{code});
 }
 
-function post(config,route,body) {
+function post(config,route,body,signal=AbortSignal.timeout(10000)) {
   const url = new URL(route,config.url);
   if (url.protocol !== 'https:' || url.username || url.password) throw Error('HTTPS required');
   return new Promise((resolve,reject) => {
     const req = https.request(url, {
-      ...identity(config), method:'POST',agent:false,signal:AbortSignal.timeout(10000)
+      ...identity(config), method:'POST',agent:false,signal
     }, res => {
       if (res.statusCode !== 200) {
         res.resume();
@@ -76,32 +81,48 @@ function post(config,route,body) {
 }
 
 // The coordinator cannot supply a filename, executable, arguments or environment.
-export async function execute(config, {job,token,tool}) {
-  const result = {job,token,ok:true};
-  try {
-    if (tool === 'resources') {
-      result.output = JSON.stringify({cpus:os.cpus().length,free:os.freemem(),total:os.totalmem()});
-    } else if (tool === 'sha256' && config.file) {
-      const stat = fs.lstatSync(config.file);
-      if (!stat.isFile() || stat.size > 64*1024*1024) throw Error();
-      const hash = createHash('sha256');
-      for await (const bytes of fs.createReadStream(config.file,{signal:AbortSignal.timeout(10000)}))
-        hash.update(bytes);
-      result.output = hash.digest('hex');
-    } else throw Error();
-  } catch {
-    result.ok = false;
-    result.output = 'Unavailable or denied';
-  }
-  return result;
+export function execute(config, packet) {
+  return providers(config).execute(packet);
 }
 
 export function worker(config) {
-  return runWorker(config,exchange,execute);
+  const registry=providers(config);
+  return runWorker(config,(cfg,receipt)=>exchange(cfg,receipt,registry),
+    (_,packet)=>runLease(config,registry,packet));
+}
+
+async function runLease(config,registry,packet) {
+  if (providerFor(packet.tool)!=='openclaw') return registry.execute(packet);
+  const {job,token}=packet;
+  const stop=new AbortController();
+  let timer;
+  async function check() {
+    try {
+      const signal=AbortSignal.any([stop.signal,AbortSignal.timeout(1500)]);
+      const lease=await post(config,'/v1/lease',{job,token},signal);
+      if (!stop.signal.aborted && lease.active===true && !fs.existsSync(config.pauseFile)) {
+        timer=setTimeout(check,500);
+        return true;
+      }
+    } catch { /* If authorization cannot be verified, stop the call. */ }
+    stop.abort();
+    return false;
+  }
+  try {
+    if (!await check()) return {job,token,ok:false,output:'DENIED'};
+    return await registry.execute(packet,stop.signal);
+  } finally {
+    clearTimeout(timer);
+    stop.abort();
+  }
 }
 
 export async function main([action,path,id,value]) {
   const config = JSON.parse(fs.readFileSync(path,'utf8').replace(/^\uFEFF/,''));
+  if (action === 'providers') {
+    console.log(JSON.stringify(await providers(config).discover(),null,2));
+    return;
+  }
   if (action === 'enroll') {
     if (process.stdin.isTTY) throw Error('Supply the invitation through stdin');
     let code = '';
@@ -123,6 +144,10 @@ export async function main([action,path,id,value]) {
     return;
   }
   try {
+    if (action === 'devices') {
+      console.log(JSON.stringify(queue.devices(),null,2));
+      return;
+    }
     if (action === 'dag') {
       const steps = JSON.parse(fs.readFileSync(id,'utf8').replace(/^\uFEFF/,''));
       console.log(JSON.stringify(submitDag(queue,steps),null,2));

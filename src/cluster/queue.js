@@ -3,7 +3,7 @@ import { randomUUID, randomBytes, createHash } from 'node:crypto';
 
 import { initDag, nextJob, propagate, dagStatus } from './dag.js';
 
-import { tools } from './tools.js';
+import { tools, providerFor } from './tools.js';
 export { tools };
 const digest = code => createHash('sha256').update(code).digest('hex');
 const validPin = pin => typeof pin === 'string' && /^([A-F0-9]{2}:){31}[A-F0-9]{2}$/.test(pin);
@@ -46,13 +46,21 @@ export class Queue {
     return !!this.db.prepare("SELECT 1 FROM flags WHERE name='halt'").get();
   }
 
+  // Local cancellation cannot attest that an external server actually stopped.
+  stopJobs(filter, ...values) {
+    return this.db.prepare(`UPDATE jobs SET state=CASE
+      WHEN tool NOT IN ('resources','sha256') AND state<>'queued' THEN 'stop_pending'
+      ELSE 'cancelled' END, token=NULL
+      WHERE state IN ('queued','running','unknown') AND ${filter}`).run(...values);
+  }
+
   admin(action, id, value) {
     if (action === 'halt' || action === 'unhalt') {
       return this.change(action,'cluster',()=>{
         if (action === 'unhalt')
           return this.db.prepare("DELETE FROM flags WHERE name='halt'").run();
         this.db.exec("INSERT OR IGNORE INTO flags VALUES('halt'); DELETE FROM invites;");
-        return this.db.prepare("UPDATE jobs SET state='cancelled',token=NULL WHERE state IN ('queued','running')").run();
+        return this.stopJobs('1');
       });
     }
     if (!id || !/^[a-zA-Z0-9_-]{1,64}$/.test(id)) throw Error('Invalid ID');
@@ -74,7 +82,7 @@ export class Queue {
         return this.db.prepare('INSERT INTO nodes(id,fingerprint) VALUES(?,?)').run(id,value);
       }
       if (action === 'cancel') {
-        return this.db.prepare("UPDATE jobs SET state='cancelled' WHERE id=? AND state IN ('queued','running')").run(id);
+        return this.stopJobs('id=?',id);
       }
       if (!this.db.prepare('SELECT id FROM nodes WHERE id=? AND fingerprint IS NOT NULL').get(id))
         throw Error('Unknown device');
@@ -87,7 +95,7 @@ export class Queue {
         return this.db.prepare('UPDATE nodes SET paused=? WHERE id=?').run(Number(action==='pause'),id);
       if (action === 'revoke') {
         this.db.prepare('INSERT INTO retired SELECT fingerprint FROM nodes WHERE id=?').run(id);
-        this.db.prepare("UPDATE jobs SET state='cancelled' WHERE node=? AND state IN ('queued','running')").run(id);
+        this.stopJobs('node=?',id);
         return this.db.prepare('UPDATE nodes SET fingerprint=NULL,paused=1 WHERE id=?').run(id);
       }
       throw Error('Invalid action or tool');
@@ -112,9 +120,20 @@ export class Queue {
   }
 
   expire(now) {
+    const expired=this.db.prepare(`UPDATE jobs SET state='unknown'
+      WHERE state='running' AND deadline<=? AND tool NOT IN ('resources','sha256') RETURNING id`).all(now);
+    for (const job of expired) this.db.prepare('INSERT INTO audit VALUES(?,?,?)').run(now,'unknown',job.id);
     this.db.prepare(`UPDATE jobs SET state=CASE WHEN attempt>=3 THEN 'failed' ELSE 'queued' END,
       token=NULL WHERE state='running' AND deadline<=?`).run(now);
     propagate(this.db);
+  }
+
+  active(fingerprint,{job,token},now=Date.now()) {
+    if (typeof job!=='string' || typeof token!=='string') return false;
+    return !!this.db.prepare(`SELECT 1 FROM jobs j JOIN nodes n ON j.node=n.id
+      WHERE n.fingerprint=? AND j.id=? AND j.token=? AND j.state='running'
+        AND j.deadline>? AND NOT EXISTS(SELECT 1 FROM flags WHERE name='halt')`)
+      .get(fingerprint,job,token,now);
   }
 
   poll(fingerprint, capabilities, receipt, now=Date.now()) {
@@ -127,8 +146,9 @@ export class Queue {
       if (receipt) {
         const {job,token,ok,output} = receipt;
         if (typeof job !== 'string' || typeof token !== 'string' || typeof ok !== 'boolean' || typeof output !== 'string' || output.length>1024) throw Error('Bad receipt');
-        const state = ok ? 'done' : 'failed';
-        const update = this.db.prepare(`UPDATE jobs SET state=?,result=? WHERE node=? AND id=? AND token=? AND state='running'`)
+        const state = ok ? 'done' : output==='TIMED_OUT' ? 'timed_out' :
+          output==='UNKNOWN' ? 'unknown' : 'failed';
+        const update = this.db.prepare(`UPDATE jobs SET state=?,result=? WHERE node=? AND id=? AND token=? AND (state='running' OR (state='unknown' AND result IS NULL))`)
           .run(state,output,id,job,token);
         if (update.changes) this.db.prepare('INSERT INTO audit VALUES(?,?,?)').run(now,state,job);
         if (update.changes) return {ack:true,accepted:true};
@@ -148,6 +168,17 @@ export class Queue {
     });
   }
 
+  devices(now=Date.now()) {
+    const nodes=this.db.prepare(`SELECT id,seen,capabilities,paused,fingerprint IS NULL AS revoked,
+      (SELECT id FROM jobs WHERE node=nodes.id AND state='running' LIMIT 1) AS currentJob
+      FROM nodes`).all();
+    return nodes.map(({capabilities,...node})=>{
+      const online=!node.revoked && node.seen!==null && now-node.seen<15000;
+      const active=online ? JSON.parse(capabilities ?? '[]') : [];
+      return {...node,online,capabilities:active.map(tool=>({tool,provider:providerFor(tool)}))};
+    });
+  }
+
   status() {
     return this.change(null,null,()=>{
       this.expire(Date.now());
@@ -155,7 +186,8 @@ export class Queue {
         halted:this.halted(),
         steps:dagStatus(this.db),
         nodes:this.db.prepare('SELECT id,seen,capabilities,paused,fingerprint IS NULL AS revoked FROM nodes').all(),
-        jobs:this.db.prepare('SELECT id,node,tool,state,attempt,deadline,result FROM jobs').all(),
+        jobs:this.db.prepare('SELECT id,node,tool,state,attempt,deadline,result FROM jobs').all()
+          .map(job=>({...job,provider:providerFor(job.tool)})),
         audit:this.db.prepare('SELECT * FROM audit ORDER BY rowid DESC LIMIT 50').all()
       };
     });

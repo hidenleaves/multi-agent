@@ -69,7 +69,7 @@ export function propagate(db) {
     WITH RECURSIVE blocked(id) AS (
       SELECT e.child FROM edges e JOIN jobs p ON p.id=e.parent
         JOIN jobs c ON c.id=e.child
-        WHERE p.state IN ('failed','cancelled') AND c.state='queued'
+        WHERE p.state IN ('failed','cancelled','timed_out','stop_pending') AND c.state='queued'
       UNION
       SELECT e.child FROM edges e JOIN blocked b ON b.id=e.parent
     )
