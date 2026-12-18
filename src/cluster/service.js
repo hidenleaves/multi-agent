@@ -2,7 +2,8 @@ import https from 'node:https';
 import fs from 'node:fs';
 import os from 'node:os';
 import { createHash, X509Certificate } from 'node:crypto';
-import { setTimeout as sleep } from 'node:timers/promises';
+import { worker as runWorker } from './worker.js';
+import { submitDag } from './dag.js';
 import { Queue, tools } from './queue.js';
 
 function identity(config) {
@@ -31,8 +32,13 @@ export function coordinator(config, queue) {
     headersTimeout:8000, handshakeTimeout:8000
   }, async (req,res) => {
     try {
-      if (req.method !== 'POST' || req.url !== '/v1/poll') throw Error('Invalid route');
+      if (req.method !== 'POST') throw Error('Invalid method');
       const fingerprint = req.socket.getPeerCertificate().fingerprint256;
+      if (req.url === '/v1/enroll') {
+        const {code} = await read(req);
+        return res.end(JSON.stringify(queue.enroll(fingerprint,code)));
+      }
+      if (req.url !== '/v1/poll') throw Error('Invalid route');
       const {capabilities,receipt} = await read(req);
       if (!Array.isArray(capabilities) || capabilities.some(x => !tools.includes(x))) throw Error('Invalid capability');
       const packet = queue.poll(fingerprint,capabilities,receipt);
@@ -44,9 +50,17 @@ export function coordinator(config, queue) {
 }
 
 export function exchange(config, receipt) {
-  const url = new URL('/v1/poll',config.url);
-  if (url.protocol !== 'https:') throw Error('HTTPS required');
   const capabilities = config.file ? tools : ['resources'];
+  return post(config,'/v1/poll',{capabilities,receipt});
+}
+
+export function enroll(config, code) {
+  return post(config,'/v1/enroll',{code});
+}
+
+function post(config,route,body) {
+  const url = new URL(route,config.url);
+  if (url.protocol !== 'https:' || url.username || url.password) throw Error('HTTPS required');
   return new Promise((resolve,reject) => {
     const req = https.request(url, {
       ...identity(config), method:'POST',agent:false,signal:AbortSignal.timeout(10000)
@@ -57,7 +71,7 @@ export function exchange(config, receipt) {
       } else read(res).then(resolve,reject);
     });
     req.on('error', reject);
-    req.end(JSON.stringify({capabilities,receipt}));
+    req.end(JSON.stringify(body));
   });
 }
 
@@ -82,34 +96,22 @@ export async function execute(config, {job,token,tool}) {
   return result;
 }
 
-export async function worker(config) {
-  let delay = 1000;
-  let receipt;
-  console.log('Worker active | Ctrl+C to exit | pause via',config.pauseFile);
-  for (;;) {
-    try {
-      if (!fs.existsSync(config.pauseFile)) {
-        const packet = await exchange(config,receipt);
-        if (receipt && packet.ack) {
-          console.log(receipt.job,packet.accepted ? 'recorded' : 'stale');
-          receipt = undefined;
-        } else if (!receipt && packet.job && !fs.existsSync(config.pauseFile)) {
-          console.log(JSON.stringify({job:packet.job,tool:packet.tool}));
-          receipt = await execute(config,packet);
-          continue;
-        }
-      }
-      delay = 1000;
-    } catch (error) {
-      console.error('Connection failed',error.code || 'request rejected');
-      delay = Math.min(delay*2,30000);
-    }
-    await sleep(delay);
-  }
+export function worker(config) {
+  return runWorker(config,exchange,execute);
 }
 
-export function main([action,path,id,value]) {
+export async function main([action,path,id,value]) {
   const config = JSON.parse(fs.readFileSync(path,'utf8').replace(/^\uFEFF/,''));
+  if (action === 'enroll') {
+    if (process.stdin.isTTY) throw Error('Supply the invitation through stdin');
+    let code = '';
+    for await (const chunk of process.stdin) {
+      code += chunk;
+      if (code.length > 128) throw Error('Invalid invitation');
+    }
+    console.log(JSON.stringify(await enroll(config,code.trim())));
+    return;
+  }
   if (action === 'worker') {
     if (!config.pauseFile) throw Error('Missing pauseFile');
     return worker(config);
@@ -120,7 +122,17 @@ export function main([action,path,id,value]) {
     server.listen(config.port || 8443,config.host || '127.0.0.1',()=>console.log(server.address()));
     return;
   }
-  if (action === 'pair') value = new X509Certificate(fs.readFileSync(value)).fingerprint256;
-  console.log(JSON.stringify(action === 'status' ? queue.status() : queue.admin(action,id,value),null,2));
-  queue.db.close();
+  try {
+    if (action === 'dag') {
+      const steps = JSON.parse(fs.readFileSync(id,'utf8').replace(/^\uFEFF/,''));
+      console.log(JSON.stringify(submitDag(queue,steps),null,2));
+      return;
+    }
+    if (action === 'pair' || action === 'invite')
+      value = new X509Certificate(fs.readFileSync(value)).fingerprint256;
+    const result = action === 'status' ? queue.status() : queue.admin(action,id,value);
+    console.log(action === 'invite' ? result : JSON.stringify(result,null,2));
+  } finally {
+    queue.db.close();
+  }
 }
