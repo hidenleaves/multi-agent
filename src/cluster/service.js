@@ -6,6 +6,8 @@ import { X509Certificate } from 'node:crypto';
 import { worker as runWorker } from './worker.js';
 import { submitDag } from './dag.js';
 import { Queue, tools } from './queue.js';
+import { Mesh } from '../mesh/dispatch.js';
+import { serve } from '../mesh/mcp.js';
 
 function identity(config) {
   return {
@@ -28,13 +30,21 @@ async function read(stream) {
 }
 
 export function coordinator(config, queue) {
+  const mesh=new Mesh(queue,config.agents??[]);
+  const tls=identity(config);
+  tls.ca=[tls.ca,...(config.agents??[]).map(p=>fs.readFileSync(p.cert))];
   return https.createServer({
-    ...identity(config), requestCert:true, requestTimeout:10000,
+    ...tls, requestCert:true, requestTimeout:10000,
     headersTimeout:8000, handshakeTimeout:8000
   }, async (req,res) => {
     try {
       if (req.method !== 'POST') throw Error('Invalid method');
       const fingerprint = req.socket.getPeerCertificate().fingerprint256;
+      if (req.url==='/v1/mesh') {
+        const {method,args}=await read(req);
+        return res.end(JSON.stringify(mesh.dispatch(fingerprint,method,args)));
+      }
+      if (mesh.pins.has(fingerprint)) throw Error('Agent certificate cannot act as worker');
       if (req.url === '/v1/lease') {
         const active=queue.active(fingerprint,await read(req));
         return res.end(JSON.stringify({active}));
@@ -61,6 +71,10 @@ export async function exchange(config, receipt, registry=providers(config)) {
 
 export function enroll(config, code) {
   return post(config,'/v1/enroll',{code});
+}
+
+export function meshCall(config,method,args={}) {
+  return post(config,'/v1/mesh',{method,args});
 }
 
 function post(config,route,body,signal=AbortSignal.timeout(10000)) {
@@ -119,6 +133,13 @@ async function runLease(config,registry,packet) {
 
 export async function main([action,path,id,value]) {
   const config = JSON.parse(fs.readFileSync(path,'utf8').replace(/^\uFEFF/,''));
+  if (action==='mesh-mcp') {
+    const beat=()=>meshCall(config,'heartbeat').catch(()=>{});
+    await beat();
+    const timer=setInterval(beat,10000);
+    try { return await serve((method,args)=>meshCall(config,method,args)); }
+    finally { clearInterval(timer); }
+  }
   if (action === 'providers') {
     console.log(JSON.stringify(await providers(config).discover(),null,2));
     return;

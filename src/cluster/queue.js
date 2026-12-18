@@ -4,6 +4,7 @@ import { randomUUID, randomBytes, createHash } from 'node:crypto';
 import { initDag, nextJob, propagate, dagStatus } from './dag.js';
 
 import { tools, providerFor } from './tools.js';
+import { initMesh } from '../mesh/dispatch.js';
 export { tools };
 const digest = code => createHash('sha256').update(code).digest('hex');
 const validPin = pin => typeof pin === 'string' && /^([A-F0-9]{2}:){31}[A-F0-9]{2}$/.test(pin);
@@ -25,6 +26,7 @@ export class Queue {
       CREATE TABLE IF NOT EXISTS flags(name TEXT PRIMARY KEY);
     `);
     initDag(this.db);
+    initMesh(this.db);
   }
 
   change(event, subject, fn) {
@@ -120,6 +122,8 @@ export class Queue {
   }
 
   expire(now) {
+    this.db.prepare(`UPDATE jobs SET state=CASE WHEN state='running' THEN 'unknown' ELSE 'timed_out' END
+      WHERE state IN ('queued','running') AND id IN (SELECT job FROM mesh_jobs WHERE expires<=?)`).run(now);
     const expired=this.db.prepare(`UPDATE jobs SET state='unknown'
       WHERE state='running' AND deadline<=? AND tool NOT IN ('resources','sha256') RETURNING id`).all(now);
     for (const job of expired) this.db.prepare('INSERT INTO audit VALUES(?,?,?)').run(now,'unknown',job.id);
@@ -157,7 +161,7 @@ export class Queue {
         if (!duplicate) this.db.prepare('INSERT INTO audit VALUES(?,?,?)').run(now,'receipt-denied',id);
         return {ack:true,accepted:!!duplicate};
       }
-      if (this.halted() || node.paused || this.db.prepare("SELECT id FROM jobs WHERE node=? AND state='running'").get(id)) return {};
+      if (this.halted() || node.paused || this.db.prepare("SELECT id FROM jobs WHERE node=? AND state='running' AND tool<>'mesh.agent'").get(id)) return {};
       const next = nextJob(this.db,id,capabilities);
       if (!next) return {};
       const token = randomUUID();
@@ -187,7 +191,7 @@ export class Queue {
         steps:dagStatus(this.db),
         nodes:this.db.prepare('SELECT id,seen,capabilities,paused,fingerprint IS NULL AS revoked FROM nodes').all(),
         jobs:this.db.prepare('SELECT id,node,tool,state,attempt,deadline,result FROM jobs').all()
-          .map(job=>({...job,provider:providerFor(job.tool)})),
+          .map(job=>({...job,provider:job.tool==='mesh.agent'?'mesh':providerFor(job.tool)})),
         audit:this.db.prepare('SELECT * FROM audit ORDER BY rowid DESC LIMIT 50').all()
       };
     });
