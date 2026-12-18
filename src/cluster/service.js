@@ -133,6 +133,13 @@ async function runLease(config,registry,packet) {
 
 export async function main([action,path,id,value]) {
   const config = JSON.parse(fs.readFileSync(path,'utf8').replace(/^\uFEFF/,''));
+  if (action==='mesh-once') {
+    const {processOne}=await import('../mesh/runner.js');
+    const result=await processOne(config.runner,(method,args)=>meshCall(config,method,args));
+    console.log(JSON.stringify(result));
+    if (!['done','IDLE'].includes(result.state)) process.exitCode=1;
+    return;
+  }
   if (action==='mesh-mcp') {
     const beat=()=>meshCall(config,'heartbeat').catch(()=>{});
     await beat();

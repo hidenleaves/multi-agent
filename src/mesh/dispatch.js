@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import { X509Certificate, randomUUID, createHash } from 'node:crypto';
 import { initEvents, emit, inbox, ack } from './events.js';
 import { tools } from '../cluster/tools.js';
+import { metrics, rankAgents, rankDevices } from './routing.js';
 
 const valid = s => typeof s==='string' && /^[A-Za-z0-9_-]{1,64}$/.test(s);
 const check = ok => { if (!ok) throw Error('Mesh request denied'); };
@@ -20,6 +21,7 @@ export function initMesh(db) {
   initEvents(db);
   db.exec(`
     CREATE TABLE IF NOT EXISTS mesh_presence(agent TEXT PRIMARY KEY,pin TEXT,seen INTEGER,device TEXT);
+    CREATE TABLE IF NOT EXISTS mesh_identities(agent TEXT PRIMARY KEY,pin TEXT UNIQUE,policy TEXT,device TEXT);
     CREATE TABLE IF NOT EXISTS mesh_jobs(
       job TEXT PRIMARY KEY REFERENCES jobs(id), owner TEXT, target TEXT, parent TEXT,
       root TEXT, depth INTEGER, kind TEXT, skill TEXT, prompt TEXT, expires INTEGER,
@@ -46,7 +48,7 @@ export function initMesh(db) {
         THEN 'cancelled' ELSE 'stop_pending' END, token=NULL
       WHERE state IN ('queued','running') AND id IN
         (SELECT job FROM mesh_jobs WHERE ownerPin IN
-          (SELECT pin FROM mesh_presence WHERE device=NEW.id));
+          (SELECT pin FROM mesh_identities WHERE device=NEW.id));
     END;`);
 }
 
@@ -68,6 +70,26 @@ export class Mesh {
       this.members.set(p.id,p);
       this.pins.set(pin,p);
     }
+    // Protect old inboxes, replay keys and queued tasks from identity reassignment.
+    queue.change(null,null,()=>{
+      for (const p of this.members.values()) {
+        check(!this.one('SELECT 1 FROM nodes WHERE fingerprint=?',p.pin) &&
+          !this.one('SELECT 1 FROM retired WHERE fingerprint=?',p.pin));
+        const digest=hash(JSON.stringify(p,Object.keys(p).sort()));
+        const old=this.one('SELECT * FROM mesh_identities WHERE agent=? OR pin=?',p.id,p.pin);
+        if (old) check(old.agent===p.id && old.pin===p.pin && old.policy===digest);
+        else {
+          this.run('INSERT INTO mesh_identities VALUES(?,?,?,?)',p.id,p.pin,digest,p.node);
+          this.run('INSERT INTO audit VALUES(?,?,?)',Date.now(),'mesh-policy',p.id);
+        }
+      }
+      for (const {agent,pin} of this.db.prepare('SELECT * FROM mesh_identities').all()) {
+        if (!this.members.has(agent)) {
+          queue.stopJobs('id IN (SELECT job FROM mesh_jobs WHERE ownerPin=? OR targetPin=?)',pin,pin);
+          this.run('DELETE FROM mesh_presence WHERE pin=?',pin);
+        }
+      }
+    });
   }
 
   one(sql,...values) { return this.db.prepare(sql).get(...values); }
@@ -160,13 +182,14 @@ export class Mesh {
     }
     check(target && row.state==='running' && text(a.text));
     if (method==='agent.progress') {
+      check(this.one("SELECT count(*) AS n FROM mesh_events WHERE job=? AND type='TASK_PROGRESS'",row.job).n<32);
       this.notify(row,'TASK_PROGRESS',me.id,row.owner,a.text,'progress'+a.key);
       return {job:row.job,state:row.state};
     }
     check(method==='agent.complete' && typeof a.ok==='boolean');
     check(!a.ok || !this.one(`SELECT 1 FROM mesh_jobs m JOIN jobs j ON m.job=j.id
       WHERE parent=? AND state IN ('queued','running','unknown','stop_pending')`,row.job));
-    const state=a.ok?'done':'failed';
+    const state=a.ok?'done':a.text==='UNKNOWN'?'unknown':a.text==='BLOCKED'?'blocked':'failed';
     this.run('UPDATE jobs SET state=?,result=? WHERE id=?',state,a.text,row.job);
     this.notify(row,row.kind==='REVIEW_REQUEST'?'REVIEW_RESULT':'TASK_RESULT',me.id,row.owner,a.text,'result');
     return {job:row.job,state};
@@ -190,7 +213,9 @@ export class Mesh {
         chain.push(ancestor);
         row=row.parent ? this.job(row.parent) : null;
       }
-    } else check(me.root===true);
+    } else {
+      check(me.root===true && !this.one("SELECT 1 FROM mesh_jobs m JOIN jobs j ON j.id=m.job WHERE targetPin=? AND j.state='running'",me.pin));
+    }
     const policy=chain.at(-1);
     const count=this.one('SELECT count(*) AS n FROM mesh_jobs WHERE root=?',root).n;
     check(count<Math.min(...chain.map(p=>p.budget)));
@@ -202,8 +227,7 @@ export class Mesh {
       const candidates=this.agents(me,now).filter(p=>p.online && p.skills.includes(skill) &&
         (a.target===undefined || a.target===p.id) && p.workspace===policy.workspace &&
         chain.every(x=>x.id!==p.id && x.peers.includes(p.id)));
-      const score=p=>(p.passed+1)/(p.total+2)-p.load;
-      target=this.members.get(candidates.sort((x,y)=>score(y)-score(x))[0]?.id);
+      target=this.members.get(rankAgents(candidates)[0]?.id);
       check(target);
       node=target.node;
     } else {
@@ -212,11 +236,11 @@ export class Mesh {
       const candidates=this.q.devices(now).filter(n=>n.online && !n.paused &&
         (a.node===undefined || a.node===n.id) && chain.every(p=>p.devices.includes(n.id)) &&
         n.capabilities.some(c=>c.tool===skill));
-      node=candidates.sort((x,y)=>Number(!!x.currentJob)-Number(!!y.currentJob)||y.seen-x.seen)[0]?.id;
+      node=rankDevices(candidates.map(n=>({...n,...metrics(this.db,n.id)})))[0]?.id;
       check(node);
     }
     this.run("INSERT INTO jobs(id,node,tool,state) VALUES(?,?,?,'queued')",id,node,delegate?'mesh.agent':skill);
-    this.run('INSERT INTO mesh_jobs VALUES(?,?,?,?,?,?,?,?,?,?,?)',id,me.id,target?.id??null,a.parent??null,
+    this.run('INSERT INTO mesh_jobs VALUES(?,?,?,?,?,?,?,?,?,?,?,?)',id,me.id,target?.id??null,a.parent??null,
       root,depth,kind,skill,body,expires,me.pin,target?.pin??null);
     if (target) this.notify(this.job(id),kind,me.id,target.id,body,'request');
     return {job:id,node,agent:target?.id??null,expires};
