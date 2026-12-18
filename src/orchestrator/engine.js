@@ -14,6 +14,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawn, execFileSync } from 'node:child_process';
 import crypto from 'node:crypto';
+import { updateCommand } from '../commands/command.js';
 import * as yaml from '../core/yaml.js';
 import { now } from '../utils/timestamp.js';
 
@@ -124,7 +125,7 @@ export class Orchestrator {
       };
     } catch (err) {
       agent.status = 'error';
-      setTimeout(() => { agent.status = 'idle'; }, 5000);
+      setTimeout(() => { if (agent.status === 'error') agent.status = 'idle'; }, 5000).unref();
 
       return {
         success: false,
@@ -142,7 +143,8 @@ export class Orchestrator {
    */
   async executePipeline(pipeline) {
     const executionId = `EX-${crypto.randomUUID().slice(0, 8)}`;
-    const results = {};
+    const results = Object.create(null);
+    const completed = new Set();
     const logs = [];
 
     logs.push({ time: now(), event: 'pipeline_start', pipeline: pipeline.name });
@@ -150,7 +152,7 @@ export class Orchestrator {
     for (const step of pipeline.steps) {
       // 检查依赖
       if (step.depends_on) {
-        const deps = step.depends_on.filter(d => !results[d]);
+        const deps = step.depends_on.filter(d => !completed.has(d));
         if (deps.length > 0) {
           logs.push({ time: now(), event: 'step_skip', step: step.id, reason: `Missing dependencies: ${deps.join(', ')}` });
           continue;
@@ -174,6 +176,7 @@ export class Orchestrator {
       });
 
       if (result.success) {
+        completed.add(step.id);
         results[step.id] = result.output;
         logs.push({
           time: now(),
@@ -200,18 +203,20 @@ export class Orchestrator {
     }
 
     // 需要用户确认
-    if (pipeline.approval === 'user') {
+    const success = pipeline.steps.length > 0 && completed.size === pipeline.steps.length;
+    if (success && pipeline.approval === 'user') {
       logs.push({ time: now(), event: 'awaiting_approval' });
     }
 
-    logs.push({ time: now(), event: 'pipeline_complete', executionId });
+    logs.push({ time: now(), event: success ? 'pipeline_complete' : 'pipeline_failed', executionId });
 
     return {
       executionId,
       pipeline: pipeline.name,
       results,
       logs,
-      needsApproval: pipeline.approval === 'user',
+      success,
+      needsApproval: success && pipeline.approval === 'user',
     };
   }
 
@@ -308,7 +313,8 @@ class BaseAdapter {
 
       const timer = setTimeout(() => {
         killed = true;
-        proc.kill('SIGTERM');
+        proc.kill('SIGKILL');
+        reject(new Error(`Process timed out after ${timeout}ms`));
       }, timeout);
 
       proc.stdout.on('data', (data) => { stdout += data.toString(); });
@@ -318,7 +324,7 @@ class BaseAdapter {
         clearTimeout(timer);
         if (killed) {
           reject(new Error(`Process timed out after ${timeout}ms`));
-        } else if (code !== 0 && code !== null) {
+        } else if (code !== 0) {
           reject(new Error(`Process exited with code ${code}: ${stderr.slice(0, 500)}`));
         } else {
           resolve({ stdout: stdout.trim(), stderr: stderr.trim(), code });
@@ -412,11 +418,13 @@ class ReasonixAdapter extends BaseAdapter {
       proc.stderr.on('data', (data) => { stderr += data.toString(); });
 
       // 写入 prompt
+      proc.stdin.on('error', reject);
       proc.stdin.write(prompt + '\n');
       proc.stdin.end();
 
       proc.on('close', (code) => {
         clearTimeout(timer);
+        if (code !== 0) return reject(new Error(`Reasonix exited with code ${code}`));
         resolve({ output: stdout.trim(), sessionId: null });
       });
 
@@ -531,23 +539,25 @@ class WorkBuddyAdapter extends BaseAdapter {
 
     yaml.write(cmdPath, data, `## 指令内容\n\n${prompt}\n\n## 执行结果\n\n_（由接收方填写）_`);
 
-    // 轮询等待结果
+    const deadline = Date.now() + (opts.timeout || 300000);
     for (let i = 0; i < this.maxPolls; i++) {
-      await new Promise(r => setTimeout(r, this.pollInterval));
+      await new Promise(r => setTimeout(r, Math.min(this.pollInterval, deadline - Date.now())));
+      if (Date.now() >= deadline) break;
 
       const { data: currentData, content } = yaml.safeRead(cmdPath);
+      if (currentData.status === 'cancelled') throw new Error('Bridge command cancelled');
       if (currentData.status === 'completed' || currentData.status === 'failed') {
         // 提取结果
         const resultMatch = content.match(/## 执行结果\n\n([\s\S]*?)(?=\n## |$)/);
-        const output = resultMatch ? resultMatch[1].trim() : 'No result recorded';
-        return {
-          output: currentData.status === 'completed' ? output : `FAILED: ${output}`,
-          sessionId: null,
-        };
+        const output = resultMatch?.[1].trim();
+        if (currentData.status === 'failed') throw new Error(output || 'Bridge command failed');
+        if (!output || output === '_（由接收方填写）_') throw new Error('Missing bridge result');
+        return { output, sessionId: null };
       }
     }
 
-    return { output: `TIMEOUT: WorkBuddy did not respond within ${this.maxPolls * this.pollInterval / 1000}s`, sessionId: null };
+    updateCommand(this.sharedDir, cmdId, 'cancelled', { operator: 'orchestrator' });
+    throw new Error(`Bridge command ${cmdId} timed out`);
   }
 }
 
@@ -629,18 +639,16 @@ class DevinAdapter extends WorkBuddyAdapter {
   async execute(prompt, opts = {}) {
     // 如果配置了 API URL，使用 HTTP 调用
     if (this.apiUrl) {
-      try {
-        const response = await fetch(`${this.apiUrl}/api/execute`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ prompt, cwd: opts.cwd }),
-          signal: AbortSignal.timeout(opts.timeout || 300000),
-        });
-        const data = await response.json();
-        return { output: data.result || data.output || '', sessionId: data.session_id };
-      } catch (e) {
-        // 回退到文件桥接
-      }
+      const response = await fetch(`${this.apiUrl}/api/execute`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ prompt, cwd: opts.cwd }),
+        signal: AbortSignal.timeout(opts.timeout || 300000),
+      });
+      if (!response.ok) throw new Error(`HTTP ${response.status}`);
+      const data = await response.json();
+      if (!data.result && !data.output) throw new Error('No Devin result');
+      return { output: data.result || data.output || '', sessionId: data.session_id };
     }
     // 回退：文件桥接
     return super.execute(prompt, opts);
@@ -690,22 +698,20 @@ class ContinueAdapter extends BaseAdapter {
 
   async execute(prompt, opts = {}) {
     // Continue 通过本地 HTTP API 交互
-    try {
-      const response = await fetch(`${this.apiUrl}/v1/chat/completions`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          messages: [{ role: 'user', content: prompt }],
-          stream: false,
-        }),
-        signal: AbortSignal.timeout(opts.timeout || 300000),
-      });
-      const data = await response.json();
-      const output = data.choices?.[0]?.message?.content || '';
-      return { output, sessionId: null };
-    } catch (e) {
-      return { output: `ERROR: Continue API not available at ${this.apiUrl}`, sessionId: null };
-    }
+    const response = await fetch(`${this.apiUrl}/v1/chat/completions`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        messages: [{ role: 'user', content: prompt }],
+        stream: false,
+      }),
+      signal: AbortSignal.timeout(opts.timeout || 300000),
+    });
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    const data = await response.json();
+    const output = data.choices?.[0]?.message?.content;
+    if (!output) throw new Error('No Continue result');
+    return { output, sessionId: null };
   }
 }
 

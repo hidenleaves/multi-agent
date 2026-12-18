@@ -950,13 +950,14 @@ async function cmdPipeline() {
       const result = await orch.executePipeline(pipeline);
 
       pipelineCmd.updatePipelineStatus(sharedDir, pipelineId,
-        result.needsApproval ? 'awaiting_approval' : 'completed',
+        result.needsApproval ? 'awaiting_approval' : result.success ? 'completed' : 'failed',
         execId
       );
 
       console.log('');
       console.log('═'.repeat(50));
-      console.log(`📋 流水线 ${pipeline.name} 执行完成`);
+      if (!result.needsApproval && !result.success) process.exitCode = 1;
+      console.log(`📋 流水线 ${pipeline.name} ${result.needsApproval ? '等待审批' : result.success ? '执行完成' : '执行失败'}`);
       console.log(`   执行 ID: ${result.executionId}`);
 
       for (const [stepId, output] of Object.entries(result.results)) {
