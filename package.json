@@ -32,14 +32,16 @@
     "desktop"
   ],
   "bin": {
-    "collab": "bin/collab.js"
+    "collab": "bin/collab.js",
+    "collab-cluster": "bin/cluster.js"
   },
   "files": [
     "bin/",
+    "src/cluster/!(*.test).js",
     "src/commands/!(*.test).js",
     "src/core/!(*.test).js",
     "src/node/!(*.test).js",
-    "src/orchestrator/",
+    "src/orchestrator/!(*.test).js",
     "src/utils/!(*.test).js",
     "src/templates/",
     "README.md",
