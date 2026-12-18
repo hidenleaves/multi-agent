@@ -1,3 +1,11 @@
+# multi-agent
+
+基于 [collab-cli](https://github.com/yinsang0910-star/collab-cli)（MIT）二次开发。新增双向 TLS 协调器、Worker 和 SQLite 任务队列。目前仅支持资源查询与本机指定文件的摘要计算。已通过本机跨进程测试，尚未验证物理多机和 WorkBuddy 自动执行。
+
+[集群配置与测试报告](P0.md) · Node.js 24 · OpenSSL 3
+
+## 上游项目文档
+
 <p align="center">
   <a href="./README.md">English</a> | <strong>中文</strong> | <a href="./README.ja.md">日本語</a> | <a href="./README.ko.md">한국어</a>
 </p>

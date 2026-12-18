@@ -1,3 +1,11 @@
+# multi-agent
+
+Based on [collab-cli](https://github.com/yinsang0910-star/collab-cli) (MIT). This development branch adds a TLS-authenticated coordinator, a worker and a persistent SQLite queue. Only resource queries and checksums of a locally configured file are enabled. Tested on loopback with separate processes. Physical multi-device execution and WorkBuddy automation remain unverified.
+
+[Cluster setup and test report (中文)](P0.md) · Node.js 24 · OpenSSL 3
+
+## Upstream documentation
+
 <p align="center">
   <strong>English</strong> | <a href="./README.zh-CN.md">中文</a> | <a href="./README.ja.md">日本語</a> | <a href="./README.ko.md">한국어</a>
 </p>
