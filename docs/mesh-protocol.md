@@ -30,7 +30,7 @@ src/mesh/events.js 使用协调器的 SQLite 连接。创建事件时调用方�
 - 技能、peers、devices、tools、budget 或工作区任一变化：拒绝。
 - 新增 agent id 与新证书：允许，写入审计 mesh-policy。
 
-策略调整目前没有在线入口，需要由本机管理员显式处理 mesh_identities 行或改用新的 agent id。被移除的 agent 在下次启动时停止其任务（运行为 stop_pending，排队为 cancelled）并清除在线记录，事件保留用于审计。身份被拒绝时事务回滚，数据库不变。
+策略调整目前没有在线入口，请使用新 ID 和新证书，保留旧身份记录以隔离历史数据。被移除的 agent 在下次启动时停止其任务（运行为 stop_pending，排队为 cancelled）并清除在线记录，事件保留用于审计。身份被拒绝时事务回滚，数据库不变。
 
 mesh_keys 的 actor 是证书指纹，mesh_jobs 的 ownerPin 和 targetPin 也是指纹，因此新身份无法重放旧幂等键、无法读取旧任务状态，也无法领取旧任务。
 
@@ -41,4 +41,35 @@ mesh_keys 的 actor 是证书指纹，mesh_jobs 的 ownerPin 和 targetPin 也�
 - node --test src/mesh/parallel.test.js：本机回环 TLS、真实 SQLite，覆盖两身份并行领取与完成、忙碌身份重复领取被拒、重启后身份绑定、移除身份后的任务停止与收件箱隔离。
 - node --test scripts/mesh-parallel-live.js：两个独立 mesh-mcp 子进程经 mTLS 并行完成同一 root 图，实测两任务同时处于 running，重叠约 315 毫秒。
 
-未验证：物理双机、断网重连下的并行、真实模型并行。Codex 账户在 2026-12-18 触发用量上限（提示 17:36 后重试），scripts/mesh-codex-live.js --direct 的真实模型并行验收当前为 BLOCKED。
+## 2026-12-21 本机复验
+
+从 210b1fb 开始。Windows、Node 24。提交 2241b26 修复 Claude 成功判定，e896a33 修复探测与预算筛选，02d6ea9 接入隔离工作区、冷却和审查关联。全量 npm test 共 190 项，189 通过，1 项原有测试跳过。打包后从解压目录直接导入 runner 和 service 成功。
+
+| 验证 | 本轮结果 |
+| --- | --- |
+| 两个独立 MCP 进程 | 回环 mTLS，两个任务窗口重叠 321 毫秒，未调用模型 |
+| 两个真实 Codex CLI 进程 | 固定算术题均答对，进度到结果窗口重叠 16938 毫秒。该时长不代表模型服务端计算耗时 |
+| OpenClaw 官方 Windows 组件 | 2026.12.8，Native → device.info → Native 三步各执行一次。未启动完整托盘 |
+| Claude Code 编辑与独立测试 | 模板生成一个购物车项目。原始测试失败，副本修复后空列表、零数量、单商品、多商品四项通过。原目录保持干净，测试文件按统一换行比较一致 |
+| Codex 跨模型审查 | 审查任务 c8f78454-5938-4ffc-94eb-0b3709e3e4f2。检查 reviewOf 与原结果哈希。独立评价 PASS，两个边界值均为 0，给出了求和理由 |
+| 单独的 Claude build 模式 | BLOCKED。副本修复可独立通过测试，但模型工具审批受阻。未放宽权限 |
+| 物理双机 T01–T18、WorkBuddy 与游戏项目 | 全部 BLOCKED。缺少第二台已授权设备、可验证任务入口和已授权的游戏工程。本机结果不计入双机验收 |
+
+最后一次示例的原始提交为 0195a3b50933edc7bb52ad1501b83d66d555ef09，已跟踪文件差异摘要为 cd794b4daebdee227aa25e301b2227a8cc8783298edaf65cf87cdb09a83e8104。临时测试工程会在运行结束时清理。第一次审查连接超时，记录 UNKNOWN。第二次给出 FAIL 0 0，判定分歧。新增零数量独立断言、明确商品非负整数约束并要求解释后，新的测试运行通过。不同轮次是独立测试，未自动重放旧任务。
+
+## 运行及安全边界
+
+- node bin/cluster.js detect-agents 仅对可信 PATH 下的 CLI 做版本和帮助探测。安装、登录和剩余额度分别验证。识别出 Claude、Codex 和 Gemini，不代表三者都接入执行。
+- mesh-once 的 Claude 配置须设置与协调器相同的 workspaceId。edit 和 build 还要配置已存在、仅本机用户可写、位于项目外的绝对路径 worktreeRoot。模板 workspace 必须是已授权、干净、已提交的 Git 根目录。每次在 worktreeRoot 下以任务 UUID 创建独立浅检出和 mesh/UUID 分支。拒绝符号链接及子模块。不自动合并、删除或上传副本。源项目和 Git 配置须可信，独立目录不能替代操作系统沙箱。
+- 分配前排除有认证、限流、额度和离线等负面证据的身份。过冷却期回到 UNKNOWN，可接收新委托，不能推断已登录。处理完认证故障后，管理员可用 node bin/cluster.js reset-agent a.json AGENT_ID 清除该身份的冷却记录。此操作不恢复旧任务。预算筛选函数对未知费用拒绝分配，Mesh 目前按任务数和模板预算限制，未实现跨模型总费用结算。
+- agent.delegate 的 REVIEW_REQUEST 可携带 reviewOf。仅原委托方可关联自己已完成的同级任务，自动排除原执行身份。审查人不同不代表物理设备或模型一定不同。任务完成仅表明收到回执。最终验收还需独立测试和判断。无自动合并。
+- Claude 远程回执只返回计数、基准提交和已跟踪文件差异的摘要。未跟踪文件不在摘要中，超过采集上限或没有差异时摘要为空。完整结果与工作区路径只留在执行端。示例通过本机测试进程核验副本，再将限定的示例代码送给审查方。通用跨设备产物传输和自动迭代尚未完成。
+
+复验以下命令会使用已登录的模型账户并消耗额度。MESH_CODEX_BIN 和 CLAUDE_BIN 需指向可信的绝对可执行路径。若本机网络需要代理，可设置 MESH_REVIEW_PROXY，仅供审查子进程使用。任务文本仅来自脚本创建的示例。
+
+```powershell
+$env:MESH_EDIT_ONLY='1'
+$env:CLAUDE_BIN='C:/path/to/claude.exe'
+$env:MESH_CODEX_BIN='C:/path/to/codex.exe'
+node --test scripts/claude-mesh-live.js
+```

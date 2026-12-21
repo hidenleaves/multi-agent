@@ -2,7 +2,7 @@
 
 基于 [collab-cli](https://github.com/yinsang0910-star/collab-cli)（MIT）二次开发。新增双向 TLS 协调器、Worker 和 SQLite 任务队列。默认支持资源查询与本机指定文件摘要，可选启用 [OpenClaw Windows MCP 只读设备信息](docs/ADR-001-openclaw.md)。已通过本机跨进程测试，尚未验证物理多机和 WorkBuddy 自动执行。
 
-[集群配置与测试报告](P0.md) · Node.js 24 · OpenSSL 3
+[Agent Mesh 与跨模型实测](docs/mesh-protocol.md) · [集群配置与测试报告](P0.md) · Node.js 24 · OpenSSL 3
 
 ## 上游项目文档
 
