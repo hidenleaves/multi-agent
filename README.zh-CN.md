@@ -1,5 +1,17 @@
 # multi-agent
 
+### Windows 跨网络双机测试
+
+两台电脑安装 Node.js 24、Git for Windows 和 [Tailscale](https://tailscale.com/download/windows)，登录同一个 Tailscale 网络，确保 B 可以访问 A 的 TCP 8443。在项目根目录用 PowerShell 执行以下步骤。脚本通过 [Tailscale CLI](https://tailscale.com/docs/reference/tailscale-cli) 读取地址，无需公网端口映射。
+
+1. A 执行 `./scripts/two-pc.ps1 A -Tailscale`，将输出的 B 初始化命令交给 B 执行。每台只初始化一次。
+2. 在双方的 `%LOCALAPPDATA%\MultiAgent-Tailscale` 目录互换 A.crt 和 B.crt，用 `Get-FileHash *.crt` 核对双方哈希。私钥留在本机。证书有效期 7 天。
+3. A 执行 `./scripts/two-pc.ps1 pair -Tailscale`，再执行 `./scripts/two-pc.ps1 serve -Tailscale`，保持运行。
+4. B 执行 `./scripts/two-pc.ps1 worker -Tailscale`，保持运行。若连接超时，用 `Test-NetConnection <A的虚拟IPv4> -Port 8443` 检查连通性，并核对网络访问规则和防火墙。
+5. A 在另一窗口执行 `./scripts/two-pc.ps1 test -Tailscale`，稍后执行 `./scripts/two-pc.ps1 status -Tailscale`。确认两个任务完成，摘要与 B 初始化输出一致。双方按 Ctrl+C 停止。
+
+不带 `-Tailscale` 时仍使用原局域网配置。两种模式的证书和任务队列相互独立，切换前请停止旧进程。脚本不会修改防火墙或安装 VPN。
+
 基于 [collab-cli](https://github.com/yinsang0910-star/collab-cli)（MIT）二次开发。新增双向 TLS 协调器、Worker 和 SQLite 任务队列。默认支持资源查询与本机指定文件摘要，可选启用 [OpenClaw Windows MCP 只读设备信息](docs/ADR-001-openclaw.md)。已通过本机跨进程测试，尚未验证物理多机和 WorkBuddy 自动执行。
 
 [Agent Mesh 与跨模型实测](docs/mesh-protocol.md) · [集群配置与测试报告](P0.md) · Node.js 24 · OpenSSL 3

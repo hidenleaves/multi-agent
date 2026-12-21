@@ -1,8 +1,38 @@
 param([Parameter(Mandatory)][ValidateSet('A','B','serve','pair','worker','test','status')][string]$Action,
-      [string]$Address='192.168.0.54')
+      [string]$Address='192.168.0.54', [switch]$Tailscale)
 $ErrorActionPreference='Stop'
 $cli=Join-Path $PSScriptRoot '../bin/cluster.js'
 $dir=Join-Path $env:LOCALAPPDATA 'MultiAgent-LAN-7412115'
+if ($Tailscale) {
+  $dir=Join-Path $env:LOCALAPPDATA 'MultiAgent-Tailscale'
+  if ($Action -in 'A','B','serve','worker') {
+    $ts=Join-Path $env:ProgramFiles 'Tailscale\tailscale.exe'
+    if (!(Test-Path -LiteralPath $ts)) {
+      $ts=(Get-Command tailscale.exe -CommandType Application -ErrorAction SilentlyContinue).Source
+    }
+    if (!$ts) {throw 'Install Tailscale and sign in on both PCs first.'}
+    $raw=& $ts status --json
+    if ($LASTEXITCODE) {throw 'Tailscale status failed. Check the Tailscale service.'}
+    $state=$raw | ConvertFrom-Json
+    if ($state.BackendState -ne 'Running') {throw 'Connect Tailscale first.'}
+    $localIP=$state.Self.TailscaleIPs | Where-Object {$_ -match '^100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.\d+\.\d+$'} | Select-Object -First 1
+    if (!$localIP) {throw 'No Tailscale IPv4 address found.'}
+    if ($Action -eq 'A') {
+      $Address=$localIP
+      Write-Host "On B run: .\scripts\two-pc.ps1 B -Tailscale -Address $Address"
+    } elseif ($Action -eq 'serve') {
+      $cfg=Get-Content (Join-Path $dir 'a.json') -Raw | ConvertFrom-Json
+      if ($cfg.host -ne $localIP) {throw 'Controller IP changed. Check the Tailscale certificate and configuration.'}
+    } else {
+      if ($Action -eq 'worker') {
+        $cfg=Get-Content (Join-Path $dir 'b.json') -Raw | ConvertFrom-Json
+        $Address=([uri]$cfg.url).Host
+      } elseif (!$PSBoundParameters.ContainsKey('Address')) {throw 'Specify -Address with the Tailscale IPv4 of A.'}
+      $peers=$state.Peer.PSObject.Properties.Value
+      if (!$peers -or $Address -notin $peers.TailscaleIPs) {throw 'A is not a visible Tailscale peer. Check its IP and network access.'}
+    }
+  }
+}
 if (!(Test-Path $dir)) { New-Item -ItemType Directory $dir | Out-Null }
 Push-Location $dir
 try {
