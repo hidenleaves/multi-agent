@@ -59,7 +59,8 @@
     "test": "node --test src/**/*.test.js"
   },
   "dependencies": {
-    "gray-matter": "^4.0.3"
+    "gray-matter": "^4.0.3",
+    "ws": "^8.23.4"
   },
   "engines": {
     "node": ">=18.0.0"

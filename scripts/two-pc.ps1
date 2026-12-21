@@ -1,8 +1,14 @@
 param([Parameter(Mandatory)][ValidateSet('A','B','serve','pair','worker','test','status')][string]$Action,
-      [string]$Address='192.168.0.54', [switch]$Tailscale)
+      [string]$Address='192.168.0.54', [switch]$Tailscale, [string]$Relay)
 $ErrorActionPreference='Stop'
 $cli=Join-Path $PSScriptRoot '../bin/cluster.js'
 $dir=Join-Path $env:LOCALAPPDATA 'MultiAgent-LAN-7412115'
+if ($PSBoundParameters.ContainsKey('Relay')) {
+  if ($Tailscale -or $Action -notin 'serve','worker' -or $Relay -notmatch '^wss://[^/?#@]+/pair$') {
+    throw 'Use serve or worker with -Relay wss://host:9443/pair and the original LAN pairing.'
+  }
+  if (!(Test-Path (Join-Path $dir 'relay.crt'))) {throw "Place the verified relay.crt in $dir"}
+}
 if ($Tailscale) {
   $dir=Join-Path $env:LOCALAPPDATA 'MultiAgent-Tailscale'
   if ($Action -in 'A','B','serve','worker') {
@@ -59,9 +65,9 @@ try {
     return
   }
   switch ($Action) {
-    'serve' {node $cli serve a.json}
+    'serve' {if ($Relay) {node $cli relay-serve a.json $Relay} else {node $cli serve a.json}}
     'pair' {node $cli pair a.json B B.crt}
-    'worker' {node $cli worker b.json}
+    'worker' {if ($Relay) {node $cli relay-worker b.json $Relay} else {node $cli worker b.json}}
     'status' {node $cli status a.json}
     'test' {
       node $cli devices a.json

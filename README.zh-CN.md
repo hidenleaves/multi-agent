@@ -2,6 +2,10 @@
 
 ### Windows 跨网络双机测试
 
+不能安装 VPN 时，可使用 [Node.js WSS 中继](docs/relay.md)，需要一台双方可达的中继服务器。
+
+#### Tailscale 模式
+
 两台电脑安装 Node.js 24、Git for Windows 和 [Tailscale](https://tailscale.com/download/windows)，登录同一个 Tailscale 网络，确保 B 可以访问 A 的 TCP 8443。在项目根目录用 PowerShell 执行以下步骤。脚本通过 [Tailscale CLI](https://tailscale.com/docs/reference/tailscale-cli) 读取地址，无需公网端口映射。
 
 1. A 执行 `./scripts/two-pc.ps1 A -Tailscale`，将输出的 B 初始化命令交给 B 执行。每台只初始化一次。

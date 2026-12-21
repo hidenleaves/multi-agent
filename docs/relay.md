@@ -1,0 +1,41 @@
+# 双机 WSS 中继
+
+适用于两端已有 Node.js 24、允许执行项目脚本且可以访问同一台中继服务器的情况。三台机器都在项目根目录执行 `git pull --ff-only` 和 `npm ci --ignore-scripts`。在 PowerShell 中也可以使用 npm.cmd。无需管理员安装 VPN。先确认所在网络允许此用途。
+
+## 中继服务器
+
+使用自己有权管理的服务器，准备双方可达的 DNS 名称和 TCP 9443。示例域名 relay.example.org 必须换成实际名称。中继进程直接处理 TLS，需要客户端证书，普通终止 TLS 的 HTTP 反向代理不适用。
+
+在仓库外的专用目录中，用 OpenSSL 生成中继证书（示例为 30 天），保护好私钥及目录权限。
+
+```sh
+openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 30 -subj "/CN=relay.example.org" -addext "subjectAltName=DNS:relay.example.org" -keyout relay.key -out relay.crt
+```
+
+将已核对指纹的 A.crt、B.crt 放入同一目录。创建 relay.json，将 host 换为服务器实际监听的网卡地址。
+
+```json
+{"host":"192.0.2.10","port":9443,"key":"relay.key","cert":"relay.crt","controller":"A.crt","worker":"B.crt"}
+```
+
+在该目录运行 `node /path/to/multi-agent/bin/cluster.js relay relay.json`。按需限制来源地址。每台中继只接受指定的一对设备。中继可看到连接地址、流量大小和时间，任务内容由内层双向 TLS 加密。
+
+## A 和 B
+
+沿用原 LAN 模式的 A、B 配对、任务库和配置。确认原证书仍有效（脚本生成的证书有效期 7 天）。保留 B 配置中的原 url，用于内层证书身份校验。停止旧版服务和 Worker 后再切换，避免重复消费。双方把 relay.crt 放到各自的 `%LOCALAPPDATA%\MultiAgent-LAN-7412115` 中，核对 SHA256。不要传输任何 .key。
+
+A 在项目目录执行
+
+```powershell
+.\scripts\two-pc.ps1 serve -Relay wss://relay.example.org:9443/pair
+```
+
+B 在项目目录执行
+
+```powershell
+.\scripts\two-pc.ps1 worker -Relay wss://relay.example.org:9443/pair
+```
+
+在 A 的第二个窗口运行 `.\scripts\two-pc.ps1 status`。已有排队任务时无需重复提交。空队列可执行 `.\scripts\two-pc.ps1 test`，再检查状态。两个任务应显示 done，摘要应与 B 的 challenge.txt 一致。按 Ctrl+C 停止。连接失败时检查 DNS、端口、证书有效期和指纹。单端等待超过 60 秒会断开重试。
+
+当前仅支持 resources 和 sha256。没有远程命令、桌面控制或任意文件读取接口。
