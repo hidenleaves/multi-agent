@@ -39,3 +39,17 @@ B 在项目目录执行
 在 A 的第二个窗口运行 `.\scripts\two-pc.ps1 status`。已有排队任务时无需重复提交。空队列可执行 `.\scripts\two-pc.ps1 test`，再检查状态。两个任务应显示 done，摘要应与 B 的 challenge.txt 一致。按 Ctrl+C 停止。连接失败时检查 DNS、端口、证书有效期和指纹。单端等待超过 60 秒会断开重试。
 
 当前仅支持 resources 和 sha256。没有远程命令、桌面控制或任意文件读取接口。
+
+## Ubuntu 24.04 独立中继
+
+在已安装依赖的仓库中，将 deploy/ubuntu 下的 install.sh、start.mjs、src/cluster/relay-server.mjs、node_modules/ws（保留 node_modules/ws 目录结构）及双方的 A.crt、B.crt 公钥证书复制到独立目录。不要包含端点私钥。将该目录传到服务器，核对文件来源后执行下列命令。替换示例公网和内网 IPv4。
+
+```bash
+sudo apt install nodejs openssl
+bash install.sh 203.0.113.1 192.0.2.10 --check
+sudo bash install.sh 203.0.113.1 192.0.2.10
+sudo journalctl -u multi-agent-relay -n 30 --no-pager
+sudo cat /etc/multi-agent-relay/relay.crt > ~/relay.crt
+```
+
+脚本使用系统 /usr/bin/node（至少 18，需要安全更新支持），生成 90 天服务器证书，使用 systemd 动态用户与 LoadCredential，监听指定内网地址的 TCP 9443。重复部署保留服务器密钥。--check 只检查证书和包内容。按需在安全组及主机防火墙允许双方出口 IP。将 relay.crt 传给双方并核对哈希。客户端使用公网 IPv4 作为 WSS 主机名，无需网站反向代理。暂停服务用 sudo systemctl disable --now multi-agent-relay。脚本不会修改 SSH、网站或防火墙。

@@ -38,6 +38,7 @@
   "files": [
     "bin/",
     "src/cluster/!(*.test).js",
+    "src/cluster/relay-server.mjs",
     "src/mesh/!(*.test).js",
     "src/agents/!(*.test).js",
     "src/providers/!(*.test).js",
