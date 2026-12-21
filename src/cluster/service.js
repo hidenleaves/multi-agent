@@ -132,10 +132,17 @@ async function runLease(config,registry,packet) {
 }
 
 export async function main([action,path,id,value]) {
+  if (action==='detect-agents') {
+    const {detectAll}=await import('../agents/detect.js');
+    console.log(JSON.stringify(await detectAll(),null,2));
+    return;
+  }
   const config = JSON.parse(fs.readFileSync(path,'utf8').replace(/^\uFEFF/,''));
   if (action==='mesh-once') {
     const {processOne}=await import('../mesh/runner.js');
-    const result=await processOne(config.runner,(method,args)=>meshCall(config,method,args));
+    let result;
+    try { result=await processOne(config.runner,(method,args)=>meshCall(config,method,args)); }
+    finally { await meshCall(config,'disconnect').catch(()=>{}); }
     console.log(JSON.stringify(result));
     if (!['done','IDLE'].includes(result.state)) process.exitCode=1;
     return;
@@ -145,7 +152,7 @@ export async function main([action,path,id,value]) {
     await beat();
     const timer=setInterval(beat,10000);
     try { return await serve((method,args)=>meshCall(config,method,args)); }
-    finally { clearInterval(timer); }
+    finally { clearInterval(timer); await meshCall(config,'disconnect').catch(()=>{}); }
   }
   if (action === 'providers') {
     console.log(JSON.stringify(await providers(config).discover(),null,2));
@@ -172,6 +179,13 @@ export async function main([action,path,id,value]) {
     return;
   }
   try {
+    if (action==='reset-agent') {
+      queue.change('mesh-reset',id,()=>{
+        if (!queue.db.prepare('SELECT 1 FROM mesh_identities WHERE agent=?').get(id)) throw Error('Unknown agent');
+        queue.db.prepare('DELETE FROM agent_availability WHERE agent=?').run(id);
+      });
+      return;
+    }
     if (action === 'devices') {
       console.log(JSON.stringify(queue.devices(),null,2));
       return;

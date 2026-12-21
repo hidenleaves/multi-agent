@@ -15,7 +15,7 @@ const tools = [
   tool('cluster.list_devices','List devices and capabilities visible to this identity.'),
   tool('cluster.list_agents','List available peers and their authorized skills.'),
   tool('agent.delegate','Request work, help or independent review. Use parent for a subtask. Reuse key only for identical retries.',
-    ['skill','text','key'],['target','parent','kind']),
+    ['skill','text','key'],['target','parent','kind','reviewOf']),
   tool('agent.claim','Claim the next eligible assignment for this identity.'),
   tool('agent.progress','Record a progress update. Reuse key only for identical retries.', ['job','text','key']),
   tool('agent.complete','Report the result and whether it succeeded. Reuse key only for identical retries.', ['job','text','key','ok']),

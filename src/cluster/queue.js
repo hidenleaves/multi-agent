@@ -71,6 +71,8 @@ export class Queue {
         return this.db.prepare('DELETE FROM invites WHERE id=?').run(id);
       }
       if (action === 'pair' || action === 'invite') {
+        if (this.db.prepare('SELECT 1 FROM mesh_identities WHERE pin=?').get(value))
+          throw Error('Agent certificate cannot be used for worker pairing');
         if (!validPin(value) || this.db.prepare('SELECT 1 FROM retired WHERE fingerprint=?').get(value))
           throw Error('Invalid or retired certificate');
         if (this.db.prepare('SELECT 1 FROM nodes WHERE id=? OR fingerprint=?').get(id,value))

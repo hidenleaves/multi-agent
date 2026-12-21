@@ -8,6 +8,7 @@ import path from 'node:path';
 import * as buddy from './workbuddy.js';
 import * as claudeAgent from '../agents/claude.js';
 import {STATES} from '../agents/availability.js';
+import {isolate} from './workspace.js';
 
 const blocked={state:'BLOCKED'};
 const unknown={state:'UNKNOWN'};
@@ -28,12 +29,14 @@ async function codex(cfg,text,signal) {
   try {
     const args=['exec','--skip-git-repo-check','--json','--ephemeral','--ignore-user-config',
       '--sandbox','read-only','--disable','shell_tool','--disable','apps','--disable','multi_agent','-'];
-    const output=await new Promise(resolve=>{
+    const {error,output,diagnostic}=await new Promise(resolve=>{
       const child=execFile(cfg.executable,args,{cwd,signal,timeout:90000,maxBuffer:524288,windowsHide:true,shell:false},
-        (error,out)=>resolve(error ? null : out));
+        (error,output,diagnostic)=>resolve({error,output,diagnostic}));
       child.stdin?.on('error',()=>{}).end('No tools. Only answer this exercise: '+text);
     });
-    if (!output || signal.aborted) return unknown;
+    if (signal.aborted) return unknown;
+    if (error) return {...unknown,availability:claudeAgent.classify(diagnostic+'\n'+output)};
+    if (!output) return unknown;
     const records=output.trim().split('\n').map(x=>JSON.parse(x));
     if (records.at(-1)?.type!=='turn.completed' || records.some(x=>x.type==='turn.failed' ||
       x.item && !['reasoning','agent_message'].includes(x.item.type))) return unknown;
@@ -48,24 +51,24 @@ async function codex(cfg,text,signal) {
 function resolveTask(cfg,text) {
   const templates=cfg.tasks;
   if (!Array.isArray(templates) || !templates.length) return null;
-  const template=templates.find(t=>t && typeof t.prompt==='string' && t.prompt===text);
-  if (!template) return null;
+  const matches=templates.filter(t=>t && typeof t.prompt==='string' && t.prompt===text);
+  if (matches.length!==1) return null;
+  const template=matches[0];
   if (typeof template.workspace!=='string' || !path.isAbsolute(template.workspace)) return null;
   if (!['analyze','edit','build'].includes(template.profile??'analyze')) return null;
   return template;
 }
 
-function summarize(result,limit=512) {
-  if (result.state!=='SUCCEEDED') return result.state;
-  const parts=[result.text??''];
-  if (result.changedFiles?.length) parts.push('files: '+result.changedFiles.join(', ').slice(0,200));
-  if (result.testCommands?.length) parts.push('tests: '+result.testCommands.join(' | ').slice(0,160));
-  return parts.join(' | ').slice(0,limit) || 'SUCCEEDED';
+export function summarize(result,base) {
+  return JSON.stringify({changedFiles:result.changedFiles?.length??0,
+    confirmedTests:result.testCommands?.length??0,toolCalls:result.toolCalls,base,
+    trackedDiffSha256:result.diff ? createHash('sha256').update(result.diff).digest('hex') : null});
 }
 
 async function runClaude(cfg,assignment,call,job) {
   const template=resolveTask(cfg,assignment.text);
-  if (!template || assignment.skill!==cfg.skill || assignment.expires<=Date.now()) {
+  if (!template || !cfg.workspaceId || cfg.workspaceId!==assignment.workspace ||
+      assignment.skill!==cfg.skill || assignment.expires<=Date.now()) {
     await call('agent.complete',{job,key:'deny-'+job,text:'BLOCKED',ok:false});
     return blocked;
   }
@@ -81,20 +84,32 @@ async function runClaude(cfg,assignment,call,job) {
   try {
     await call('agent.progress',{job,text:'Starting authorized workspace task',key:'start-'+job});
     await monitor();
+    if (stop.signal.aborted) return unknown;
+    let isolated;
+    try { isolated=await isolate(cfg,template,job,stop.signal); }
+    catch {
+      if (stop.signal.aborted) return unknown;
+      await call('agent.complete',{job,key:'deny-'+job,text:'BLOCKED',ok:false});
+      return blocked;
+    }
     let sequence=0;
-    const result=await claudeAgent.execute(cfg,{
-      text:template.prompt,workspace:template.workspace,profile:template.profile??'analyze',
+    const result=await claudeAgent.execute({...cfg,allowedWorkspaces:[isolated.cwd]},{
+      text:template.prompt,workspace:isolated.cwd,profile:template.profile??'analyze',
       budgetUsd:template.budgetUsd,timeoutMs:template.timeoutMs},stop.signal,
       event=>{
         if (event.type!=='tool' || stop.signal.aborted) return;
-        const detail=(event.detail.name+' '+(event.detail.target??'')).slice(0,160);
+        if (sequence>=30) return;
+        const detail='Workspace tool request '+(sequence+1);
         call('agent.progress',{job,text:detail,key:'tool-'+job+'-'+(sequence++)}).catch(()=>{});
       });
     if (stop.signal.aborted) return unknown;
     const ok=result.state==='SUCCEEDED';
-    const receipt={job,key:'end-'+job,ok,text:ok ? summarize(result) : (result.availability ?? result.state)};
+    const receipt={job,key:'end-'+job,ok,text:ok ? summarize(result,isolated.base) : result.state};
+    if (!ok && result.availability && result.availability!==STATES.UNKNOWN)
+      receipt.availability=result.availability;
     const response=await call('agent.complete',receipt);
     return {job,state:response.state,availability:ok ? STATES.AVAILABLE : (result.availability??STATES.UNKNOWN),
+      workspace:isolated.cwd,base:isolated.base,summary:result.text,reason:result.reason,
       sessionId:result.sessionId??null,changedFiles:result.changedFiles??[],
       testCommands:result.testCommands??[],costUsd:result.costUsd??null};
   } finally {
@@ -144,6 +159,8 @@ export async function processOne(cfg,call) {
     if (stop.signal.aborted) return unknown;
     const ok=result.state==='SUCCEEDED';
     const receipt={job,key:'end-'+job,ok,text:ok?result.text:result.state};
+    if (!ok && result.availability && result.availability!==STATES.UNKNOWN)
+      receipt.availability=result.availability;
     const response=await call('agent.complete',receipt);
     return {job,state:response.state};
   } finally {

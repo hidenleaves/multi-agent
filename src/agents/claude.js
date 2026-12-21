@@ -122,8 +122,9 @@ async function workspaceRoot(config,workspace) {
 }
 
 function collectDiff(cwd) {
-  return run('git',['-C',cwd,'--no-pager','diff','--no-color','HEAD'],{maxBuffer:1048576,windowsHide:true})
-    .then(r=>r.stdout.slice(0,65536))
+  return run('git',['-C',cwd,'--no-pager','diff','--no-color','--no-ext-diff','--no-textconv','--binary','HEAD'],
+    {maxBuffer:1048576,windowsHide:true,timeout:10000})
+    .then(r=>r.stdout)
     .catch(()=>null);
 }
 

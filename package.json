@@ -39,6 +39,7 @@
     "bin/",
     "src/cluster/!(*.test).js",
     "src/mesh/!(*.test).js",
+    "src/agents/!(*.test).js",
     "src/providers/!(*.test).js",
     "src/commands/!(*.test).js",
     "src/core/!(*.test).js",

@@ -159,3 +159,74 @@ test('removing an identity stops its work and isolates its inbox and replay keys
   await assert.rejects(call('x')('agent.delegate',{key:'k3',skill:'solve',text:'one',target:'y'}));
   assert.equal((await call('x')('agent.get_status',{job:first.job})).state,'stop_pending');
 });
+
+test('negative evidence only suppresses the reporting agent, persists and never replays work',async t=>{
+  const s=setup(t);
+  const {call}=await s.start();
+  const x=call('x'),y=call('y'),z=call('z');
+  await y('heartbeat');
+  await z('heartbeat');
+  const task={skill:'solve',text:'work'};
+  const {job}=await x('agent.delegate',{...task,key:'before',target:'y'});
+  await y('agent.claim');
+  const report={job,key:'out',ok:false,text:'UNKNOWN'};
+  await assert.rejects(y('agent.complete',{...report,availability:'AVAILABLE'}));
+  const failure={...report,availability:'QUOTA_EXHAUSTED'};
+  assert.equal((await y('agent.complete',failure)).state,'unknown');
+  assert.equal((await y('agent.complete',failure)).state,'unknown');
+  await y('heartbeat');
+  await assert.rejects(y('agent.claim'));
+  await assert.rejects(x('agent.delegate',{...task,key:'explicit',target:'y'}));
+  assert.equal((await x('agent.delegate',{...task,key:'new'})).agent,'z');
+  assert.equal((await x('agent.get_status',{job})).state,'unknown');
+  assert.equal(s.q.status().jobs.length,2);
+  await s.stop();
+  const again=await s.start();
+  const list=await again.call('x')('cluster.list_agents');
+  assert.equal(list.find(p=>p.id==='y').availability,'QUOTA_EXHAUSTED');
+  await again.call('z')('disconnect');
+  await assert.rejects(again.call('x')('agent.delegate',{...task,key:'none'}));
+});
+
+test('blocked parent stops its descendants and agent keys cannot become worker keys',async t=>{
+  const s=setup(t);
+  const {call}=await s.start();
+  const x=call('x'),y=call('y'),z=call('z');
+  assert.throws(()=>s.q.admin('pair','C',pin(s.c.y)),/Agent certificate/);
+  await y('heartbeat');
+  await z('heartbeat');
+  const task={skill:'solve',text:'work'};
+  const {job}=await x('agent.delegate',{...task,key:'p',target:'y'});
+  await y('agent.claim');
+  const child=await y('agent.delegate',{...task,key:'c',parent:job,target:'z'});
+  await y('agent.complete',{job,key:'block',ok:false,text:'BLOCKED'});
+  assert.equal((await y('agent.get_status',{job:child.job})).state,'cancelled');
+  assert.equal((await z('agent.claim')).idle,true);
+});
+
+test('linked review requires a completed job, original owner and separate authorized reviewer',async t=>{
+  const {start}=setup(t);
+  const {call}=await start();
+  const [x,y,z]=['x','y','z'].map(call);
+  await y('heartbeat');
+  await z('heartbeat');
+  const {job}=await x('agent.delegate',{key:'one',target:'y',skill:'solve',text:'work'});
+  const review={key:'two',kind:'REVIEW_REQUEST',reviewOf:job,skill:'solve',text:'review evidence'};
+  await assert.rejects(x('agent.delegate',review));
+  await y('agent.claim');
+  await y('agent.complete',{job,key:'done',ok:true,text:'evidence'});
+  await assert.rejects(x('agent.delegate',{...review,target:'y'}));
+  await assert.rejects(x('agent.delegate',{...review,kind:'TASK_REQUEST'}));
+  const assignment=await x('agent.delegate',review);
+  assert.equal(assignment.agent,'z');
+  const claim=await z('agent.claim');
+  assert.equal(claim.reviewOf,job);
+  assert.match(claim.resultHash,/^[a-f0-9]{64}$/);
+  await z('agent.complete',{job:claim.job,ok:true,text:'approved',key:'ok'});
+  const status=await x('agent.get_status',{job:claim.job});
+  assert.equal(status.reviewOf,job);
+  assert.equal(status.resultHash,claim.resultHash);
+  assert.equal(status.result,'approved');
+  for(const event of await x('agent.inbox')) await x('agent.ack',{id:event.id});
+  assert.ok((await x('agent.inbox')).some(event=>event.type==='REVIEW_RESULT' && event.job===claim.job));
+});
