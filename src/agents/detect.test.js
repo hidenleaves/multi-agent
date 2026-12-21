@@ -78,3 +78,36 @@ test('candidate table keeps the required fields and never claims a workspace for
   assert.equal(ollama.structured,null);
   assert.match(ollama.note,/not a tool-using agent/);
 });
+
+test('undocumented capabilities and unprobed help are not advertised',async t=>{
+  const dir=await fakeBin(t,'model.js',"console.log(process.argv.includes('--version')?'1.0.0':'run');");
+  const previous=process.env.PATH;
+  process.env.PATH=dir;
+  t.after(()=>{process.env.PATH=previous;});
+  const spec={...CANDIDATES.find(s=>s.id==='ollama'),binaries:['model.js']};
+  const result=await detectOne(spec);
+  assert.deepEqual(result.capabilities,{nonInteractive:true,structuredOutput:false,mcp:false,
+    workspace:false,sessionResume:false,cancel:'local-process-only'});
+  const skipped=await detectOne(spec,{help:false});
+  assert.ok(Object.values(skipped.capabilities).every(v=>!v));
+});
+
+test('relative search paths, traversal and failed or oversized help do not authorize a probe',async t=>{
+  const dir=await fakeBin(t,'error.js',`
+    if(process.argv.includes('--version')) console.log('1.0.0');
+    else { console.log('--print'); process.exitCode=1; }
+  `.trim());
+  await writeFile(path.join(dir,'large.js'),"console.log(process.argv.includes('--version')?'1.0.0':'--print '+'x'.repeat(300000));");
+  const previous=process.env.PATH;
+  t.after(()=>{process.env.PATH=previous;});
+  const spec={...CANDIDATES.find(s=>s.id==='workbuddy'),binaries:['error.js']};
+  process.env.PATH=path.relative(process.cwd(),dir);
+  if (!path.isAbsolute(process.env.PATH)) assert.equal((await detectOne(spec)).installed,false);
+  process.env.PATH=dir;
+  assert.equal((await detectOne({...spec,binaries:['sub/../error.js']})).installed,false);
+  for (const name of ['error.js','large.js']) {
+    const result=await detectOne({...spec,binaries:[name]});
+    assert.equal(result.reason,'HELP_UNAVAILABLE');
+    assert.ok(Object.values(result.capabilities).every(v=>!v));
+  }
+});

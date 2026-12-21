@@ -69,9 +69,16 @@ export function selectAgent(availability,candidates,options={}) {
     if (requiredSkill && !candidate.skills?.includes(requiredSkill)) {
       rejected.push({...base,why:'MISSING_SKILL'}); continue;
     }
-    if (status.failures>maxFailures) { rejected.push({...base,why:'TOO_MANY_FAILURES'}); continue; }
-    if (budget!==undefined && Number.isFinite(candidate.costUsd) && candidate.costUsd>budget) {
-      rejected.push({...base,why:'OVER_BUDGET'}); continue;
+    if (budget!==undefined) {
+      if (!Number.isFinite(budget) || budget<0) {
+        rejected.push({...base,why:'INVALID_BUDGET'}); continue;
+      }
+      if (!Number.isFinite(candidate.costUsd) || candidate.costUsd<0) {
+        rejected.push({...base,why:'UNKNOWN_COST'}); continue;
+      }
+      if (candidate.costUsd>budget) {
+        rejected.push({...base,why:'OVER_BUDGET'}); continue;
+      }
     }
     if (candidate.busy===true) { rejected.push({...base,why:'BUSY'}); continue; }
     usable.push({...candidate,status});

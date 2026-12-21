@@ -89,3 +89,17 @@ test('repeated failures eventually exclude an agent',t=>{
   assert.equal(result.agent,null);
   assert.equal(result.rejected[0].why,'TOO_MANY_FAILURES');
 });
+
+test('unknown prices and invalid budgets never pass a budget filter',t=>{
+  const a=setup(t);
+  a.report('agent',STATES.AVAILABLE,'ok','result');
+  const pick=(costUsd,budget)=>selectAgent(a,[{id:'agent',costUsd}],{budget});
+  for (const price of [undefined,null,-1,NaN,Infinity,'0']) {
+    assert.equal(pick(price,0).rejected[0].why,'UNKNOWN_COST');
+  }
+  for (const budget of [null,-1,NaN,Infinity,'0']) {
+    assert.equal(pick(0,budget).rejected[0].why,'INVALID_BUDGET');
+  }
+  assert.equal(pick(0,0).agent.id,'agent');
+  assert.equal(pick(undefined,undefined).agent.id,'agent');
+});
