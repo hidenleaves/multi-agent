@@ -45,26 +45,36 @@ async function fixture(t,mode='ok') {
         total_cost_usd:0.01,result:'edited without a shell',session_id:'11111111-2222-3333-4444-555555555555'}));
       process.exit(0);
     }
-    if (mode==='powershell') {
+    if (['powershell','badtest','missingtest','wrongid','notest','fake','badcommand'].includes(mode)) {
       console.log(JSON.stringify({type:'system',subtype:'init',model:'claude-opus-5',permissionMode:'acceptEdits',
         tools:['Edit','Glob','Grep','PowerShell','Read','Write'],mcp_servers:[],
         session_id:'11111111-2222-3333-4444-555555555555'}));
-      console.log(JSON.stringify({type:'assistant',message:{content:[{type:'tool_use',name:'PowerShell',
-        input:{command:'node --test lib.test.js'}}]}}));
+      if(mode!=='notest') console.log(JSON.stringify({type:'assistant',message:{content:[{type:'tool_use',
+        id:'p1',name:'PowerShell',input:{command:mode==='fake'?'echo test':mode==='badcommand'?'npm test':'node --test lib.test.js'}}]}}));
+      if(mode!=='missingtest') console.log(JSON.stringify({type:'user',message:{content:[{type:'tool_result',
+        tool_use_id:mode==='wrongid'?'wrong':'p1',is_error:mode==='badtest',content:'test result'}]}}));
       console.log(JSON.stringify({type:'result',subtype:'success',is_error:false,num_turns:2,
         total_cost_usd:0.02,'result':'fixed with powershell',session_id:'11111111-2222-3333-4444-555555555555'}));
       process.exit(0);
     }
+    if(mode==='largeerr') require('node:fs').writeSync(2,'x'.repeat(300000));
+    if(mode==='invalid') console.log('garbage');
     const text=require('node:fs').readFileSync(0,'utf8');
     console.log(JSON.stringify({type:'system',subtype:'init',model:'claude-opus-5',permissionMode:'acceptEdits',
-      tools:['Read','Edit'],mcp_servers:[],session_id:'11111111-2222-3333-4444-555555555555'}));
+      tools:['Read','Edit','Bash'],mcp_servers:[],session_id:'11111111-2222-3333-4444-555555555555'}));
     console.log(JSON.stringify({type:'assistant',message:{content:[{type:'tool_use',name:'Read',
       input:{file_path:'lib.js'}}]}}));
-    console.log(JSON.stringify({type:'assistant',message:{content:[{type:'tool_use',name:'Bash',
+    console.log(JSON.stringify({type:'assistant',message:{content:[{type:'tool_use',id:'b1',name:'Bash',
       input:{command:'node --test lib.test.js'}}]}}));
+    console.log(JSON.stringify({type:'user',message:{content:[{type:'tool_result',tool_use_id:'b1',
+      is_error:false,content:'passed'}]}}));
     console.log(JSON.stringify({type:'result',subtype:'success',is_error:false,num_turns:3,
+      permission_denials:mode==='refused'?[{tool_name:'Bash'}]:[],
       total_cost_usd:0.02,modelUsage:{'claude-opus-5':{}},'result':'fixed '+text.slice(0,40),
       session_id:'11111111-2222-3333-4444-555555555555'}));
+    if(mode==='partial') process.stdout.write('{');
+    if(mode==='hang') setTimeout(()=>{},30000);
+    if(mode==='exit') process.exitCode=2;
   `;
   await writeFile(executable,source);
   return {enabled:true,executable,sha256:createHash('sha256').update(source).digest('hex'),
@@ -131,7 +141,7 @@ test('quota, auth, rate limit and missing results are classified, never reported
 test('permission denials are recorded and cancellation stops the local process',async t=>{
   const cfg=await fixture(t,'denied');
   const result=await execute(cfg,{text:'x',workspace:cfg.allowedWorkspaces[0]});
-  assert.equal(result.state,'SUCCEEDED');
+  assert.equal(result.state,'BLOCKED');
   assert.equal(result.permissionDenials.length,1);
 
   const slow=await fixture(t);
@@ -163,4 +173,35 @@ test('classify keeps unknown failures unknown',()=>{
   assert.equal(classify('Not logged in',null),STATES.AUTH_REQUIRED);
   assert.equal(classify('',429),STATES.RATE_LIMITED);
   assert.equal(classify('ECONNREFUSED 127.0.0.1',null),STATES.OFFLINE);
+});
+
+
+test('build completion requires matching successful authorized test evidence',async t=>{
+  for(const mode of ['badtest','missingtest','wrongid','notest','fake','badcommand']){
+    const cfg=await fixture(t,mode);
+    const result=await execute(cfg,{text:'fix',workspace:cfg.allowedWorkspaces[0],profile:'build'});
+    assert.equal(result.state,'UNKNOWN',mode);
+  }
+});
+
+test('invalid budgets, deadlines and contradictory terminal output fail closed',async t=>{
+  const cfg=await fixture(t);
+  const task={text:'check',workspace:cfg.allowedWorkspaces[0]};
+  for(const budgetUsd of [-1,0,51,Infinity,'2',null])
+    assert.equal((await execute(cfg,{...task,budgetUsd})).reason,'INVALID_BUDGET');
+  assert.equal((await execute(cfg,{...task,timeoutMs:NaN})).reason,'INVALID_TIMEOUT');
+  for(const [mode,reason] of [['exit','UNCONFIRMED_RESULT'],['invalid','INVALID_STREAM'],
+      ['partial','INVALID_STREAM'],['hang','TIMEOUT'],['refused','PERMISSION_DENIED']]){
+    const local=await fixture(t,mode);
+    const result=await execute(local,{text:'check',workspace:local.allowedWorkspaces[0],timeoutMs:900});
+    assert.equal(result.reason,reason,mode);
+  }
+  const noisy=await fixture(t,'largeerr');
+  assert.equal((await execute(noisy,{text:'check',workspace:noisy.allowedWorkspaces[0],timeoutMs:3000})).state,
+    'SUCCEEDED');
+});
+test('a non-directory launch location cannot crash the worker',async t=>{
+  const cfg=await fixture(t);
+  assert.equal((await probe(cfg,{cwd:cfg.executable})).state,'BLOCKED');
+  assert.equal((await execute(cfg,{text:'check',workspace:cfg.executable})).reason,'SPAWN_FAILED');
 });

@@ -63,16 +63,18 @@ function invoke(config,args,cwd,signal,input,timeout=20000) {
     const child=spawn(script ? process.execPath : config.executable,
       script ? [config.executable,...args] : args,
       {cwd,signal,shell:false,windowsHide:true,env:process.env});
-    let out='',err='',size=0;
-    const timer=setTimeout(()=>child.kill(),timeout);
-    const collect=chunk=>{
+    let out='',size=0,failed=false;
+    const stop=()=>{ failed=true; child.kill(); child.stdout.destroy(); child.stderr.destroy(); };
+    const timer=setTimeout(stop,timeout);
+    child.stdout.setEncoding('utf8');
+    child.stdout.on('data',chunk=>{
       size+=chunk.length;
-      if (size<=1048576) { out+=chunk.toString('utf8'); err+=''; }
-    };
-    child.stdout.on('data',collect);
-    child.stderr.on('data',chunk=>{ if (size<=1048576) err+=chunk.toString('utf8'); });
+      if(size>1048576) stop();
+      else out+=chunk;
+    });
+    child.stderr.resume();
     child.on('error',()=>{ clearTimeout(timer); resolve(null); });
-    child.on('close',code=>{ clearTimeout(timer); resolve({code,out,err}); });
+    child.on('close',code=>{ clearTimeout(timer); resolve(failed || code!==0 ? null : {code,out}); });
     child.stdin?.on('error',()=>{}).end(input??'');
   });
 }
@@ -81,10 +83,10 @@ function invoke(config,args,cwd,signal,input,timeout=20000) {
 export async function probe(config,{cwd}={}) {
   if (!await trusted(config)) return blocked('UNTRUSTED_EXECUTABLE');
   const dir=cwd??process.cwd();
-  const version=await invoke(config,['--version'],dir,undefined,'',10000);
+  const version=await invoke(config,['--version'],dir,undefined,'',10000).catch(()=>null);
   const number=version?.out?.trim().match(/^(\d+\.\d+\.\d+)/)?.[1];
   if (!number) return blocked('UNTRUSTED_OR_UNAVAILABLE');
-  const help=await invoke(config,['--help'],dir,undefined,'',10000);
+  const help=await invoke(config,['--help'],dir,undefined,'',10000).catch(()=>null);
   const options=new Set(help?.out?.match(/--[a-zA-Z][\w-]*/g)??[]);
   const missing=REQUIRED_FLAGS.filter(f=>!options.has(f));
   if (missing.length) return {state:'UNSUPPORTED',reason:'UNSUPPORTED_FLAGS',missing};
@@ -157,18 +159,39 @@ export async function execute(config,task,signal,onEvent=()=>{}) {
     args.push('--allowedTools',SHELL_TOOLS.flatMap(t=>commands.map(c=>t+'('+c+')')).join(','));
   }
   args.push('--disallowedTools','WebFetch,WebSearch,Task,Workflow');
-  if (Number.isFinite(budgetUsd) && budgetUsd>0 && budgetUsd<=50) args.push('--max-budget-usd',String(budgetUsd));
+  if (budgetUsd!==undefined) {
+    if (!Number.isFinite(budgetUsd) || budgetUsd<=0 || budgetUsd>50) return blocked('INVALID_BUDGET');
+    args.push('--max-budget-usd',String(budgetUsd));
+  }
+  if (!Number.isSafeInteger(timeoutMs) || timeoutMs<1 || timeoutMs>1800000) return blocked('INVALID_TIMEOUT');
+  if (signal?.aborted) return cancelled('CANCELLED');
   if (mcpConfig) args.push('--mcp-config',mcpConfig);
   if (typeof resume==='string' && /^[0-9a-f-]{36}$/i.test(resume)) args.push('--resume',resume);
 
   const script=/\.[cm]?js$/i.test(config.executable);
-  const child=spawn(script ? process.execPath : config.executable,
-    script ? [config.executable,...args] : args,
-    {cwd,shell:false,windowsHide:true,env:process.env});
-  const stop=()=>{ try { child.kill(); } catch {} };
+  let child;
+  try {
+    child=spawn(script ? process.execPath : config.executable,
+      script ? [config.executable,...args] : args,
+      {cwd,shell:false,windowsHide:true,env:process.env});
+  } catch { return unknown('SPAWN_FAILED'); }
+  let timedOut=false,invalid=false,spawnError=false;
+  const closed=new Promise(resolve=>{
+    child.once('error',()=>{ spawnError=true; });
+    child.once('close',resolve);
+  });
+  const stop=()=>{
+    try { child.kill('SIGKILL'); } catch {}
+    child.stdout.destroy();
+    child.stderr.destroy();
+  };
+  child.stderr.resume();
+  child.stdout.setEncoding('utf8');
   signal?.addEventListener('abort',stop,{once:true});
-  const timer=setTimeout(stop,Math.min(Math.max(timeoutMs,10000),1800000));
-
+  const timer=setTimeout(()=>{ timedOut=true; stop(); },timeoutMs);
+  const pendingTests=new Map(), seenTests=new Set();
+  let failedTest=false;
+  const testCommand=/^(?:node\s+--test|(?:npm|pnpm|yarn)\s+(?:run\s+)?test|(?:npx\s+)?(?:jest|vitest|mocha)|(?:python3?\s+-m\s+)?pytest)(?:\s|$)/i;
   let buffer='',sessionId=null,result=null,toolCalls=0,tests=[],denied=[],overflow=false;
   let sessionTools=[],mcpServers=[],shellTools=[];
   const emit=(type,detail)=>{ try { onEvent({type,detail,sessionId}); } catch {} };
@@ -176,15 +199,15 @@ export async function execute(config,task,signal,onEvent=()=>{}) {
   try {
     child.stdin?.on('error',()=>{}).end(text);
     for await (const chunk of child.stdout) {
-      buffer+=chunk.toString('utf8');
+      buffer+=chunk;
       if (buffer.length>4194304) { overflow=true; stop(); break; }
       let index;
       while ((index=buffer.indexOf('\n'))>=0) {
         const line=buffer.slice(0,index);
         buffer=buffer.slice(index+1);
         if (!line.trim()) continue;
-        let record;
-        try { record=JSON.parse(line); } catch { continue; }
+        const record=JSON.parse(line);
+        if (!record || typeof record.type!=='string' || result) throw Error('Invalid stream');
         if (record.session_id) sessionId=record.session_id;
         if (record.type==='system' && record.subtype==='init') {
           sessionTools=record.tools??[];
@@ -198,34 +221,45 @@ export async function execute(config,task,signal,onEvent=()=>{}) {
             if (part.type!=='tool_use') continue;
             toolCalls++;
             const command=part.input?.command;
-            if (SHELL_TOOLS.includes(part.name) && typeof command==='string' &&
-                /\b(test|vitest|jest|pytest|mocha)\b/i.test(command)) tests.push(command.slice(0,200));
+            if (SHELL_TOOLS.includes(part.name) && typeof command==='string' && testCommand.test(command)) {
+              if (!part.id || typeof part.id!=='string' || seenTests.has(part.id)) failedTest=true;
+              else {
+                seenTests.add(part.id);
+                pendingTests.set(part.id,{command,shell:part.name});
+              }
+            }
             emit('tool',{name:part.name,target:part.input?.file_path??command??null});
           }
         }
         if (record.type==='user') {
           for (const part of record.message?.content??[]) {
-            if (part.type==='tool_result' && /denied|permission/i.test(String(part.content)))
-              denied.push(String(part.content).slice(0,200));
+            if (part.type!=='tool_result') continue;
+            const content=typeof part.content==='string' ? part.content : JSON.stringify(part.content??'');
+            if (/permission (?:to .*? )?(?:has been )?denied|permission[-_ ]denial|not allowed to use/i.test(content))
+              denied.push('PERMISSION_DENIED');
+            const pending=pendingTests.get(part.tool_use_id);
+            if (pending) {
+              pendingTests.delete(part.tool_use_id);
+              const authorized=profile!=='build' || config.allowedCommands.some(rule=>
+                rule===pending.command || (rule.endsWith(' *') && pending.command.startsWith(rule.slice(0,-1))));
+              if (!authorized || /[;&|`$<>\r\n]/.test(pending.command) ||
+                  part.is_error!==false || !shellTools.includes(pending.shell)) failedTest=true;
+              else tests.push(pending.command.slice(0,200));
+            }
           }
         }
         if (record.type==='result') result=record;
       }
     }
-  } catch { /* the close handler below decides the outcome */ }
-  finally {
-    clearTimeout(timer);
-    signal?.removeEventListener('abort',stop);
-  }
-
-  const code=await new Promise(resolve=>{
-    if (child.exitCode!==null || child.signalCode!==null) return resolve(child.exitCode);
-    child.once('close',resolve);
-    setTimeout(()=>{ try { child.kill(); } catch {} resolve(child.exitCode); },5000);
-  });
-
+  } catch { invalid=true; stop(); }
+  const code=await closed;
+  clearTimeout(timer);
+  signal?.removeEventListener('abort',stop);
+  if (spawnError) return unknown('SPAWN_FAILED');
+  if (timedOut) return unknown('TIMEOUT');
   if (signal?.aborted) return {state:'CANCELLED',reason:'LOCAL_PROCESS_STOPPED',sessionId};
   if (overflow) return unknown('OUTPUT_TOO_LARGE');
+  if (invalid || buffer.trim()) return unknown('INVALID_STREAM');
   if (!result) return {state:'UNKNOWN',reason:'NO_RESULT_RECORD',sessionId,exitCode:code};
   // A build task without a granted shell tool cannot have run any test. Never report it as done.
   if (profile==='build' && !shellTools.length)
@@ -239,6 +273,12 @@ export async function execute(config,task,signal,onEvent=()=>{}) {
     return {state:'UNKNOWN',reason:'AGENT_ERROR',availability,sessionId,exitCode:code,
       detail:summary.slice(0,512),terminalReason:result.terminal_reason??null};
   }
+  if (code!==0 || result.is_error!==false || !summary.trim()) return unknown('UNCONFIRMED_RESULT');
+  if (result.permission_denials?.length) denied.push('PERMISSION_DENIED');
+  if (denied.length) return {state:'BLOCKED',reason:'PERMISSION_DENIED',sessionId,
+    permissionDenials:denied.slice(0,20)};
+  if (profile==='build' && (!tests.length || failedTest || pendingTests.size))
+    return unknown('MISSING_SUCCESSFUL_TEST_RESULT');
   const diff=await collectDiff(cwd);
   const files=await changedFiles(cwd);
   return {state:'SUCCEEDED',text:summary.slice(0,4096),sessionId,exitCode:code,
