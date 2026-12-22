@@ -4,6 +4,7 @@ import {pairCode,issuerFile} from '../src/cluster/pair-code.js';
 import {join,resolve,basename} from 'node:path';
 import {Mailbox} from '../src/cluster/mailbox.js';
 import {openDesktopLink,pairedConfig,watchOutbox} from '../src/cluster/desktop-link.js';
+import {autoReply,claudeReply,findClaude} from '../src/cluster/desktop-assistant.js';
 
 const origin='paper://desk';
 protocol.registerSchemesAsPrivileged([{scheme:'paper',privileges:{standard:true,secure:true,supportFetchAPI:true}}]);
@@ -11,11 +12,23 @@ app.setAppUserModelId('MultiAgent.PaperDesk');
 const icon=join(app.getAppPath(),'desktop','paper.ico');
 let window, tray, quitting=false, timer, paired;
 const endpoints=[];
-let refreshTimer;
+let refreshTimer,assistant,confirming=false,grantEpoch=0;
+async function stopAssistant(){
+  grantEpoch++;
+  const old=assistant;
+  assistant=null;
+  await old?.stop();
+  refresh();
+}
 function refresh(){
   if(refreshTimer||quitting)return;
   refreshTimer=setTimeout(()=>{
     refreshTimer=null;
+    if(quitting)return;
+    try{
+      if(assistant&&paired.status().paused)void stopAssistant();
+      else assistant?.check();
+    }catch{void stopAssistant();}
     if(window&&!window.isDestroyed()&&!quitting)window.webContents.send('inbox-changed');
   },25);
 }
@@ -40,6 +53,7 @@ function localInbox(){
   return {A:{cert:config.ca,ca:config.cert,db:join(dir,'A')},B:config,pause:join(dir,'PAUSE')};
 }
 function start(){
+  const claude=findClaude();
   const root=app.getPath('userData');
   const profilePath=join(app.getAppPath(),'desktop','relay-profile.json');
   const profile=existsSync(profilePath)?JSON.parse(readFileSync(profilePath,'utf8')):null;
@@ -50,7 +64,7 @@ function start(){
   const arg=k=>process.argv.find(x=>x.startsWith('--'+k+'='))?.slice(k.length+3);
   const file=arg('paired');
   const config=file?pairedConfig(file,arg('relay')):null;
-  paired=config?openDesktopLink(config,arg('agent')||(config.role==='A'?'codex':'workbuddy'),refresh):null;
+  paired=config?openDesktopLink(config,arg('agent')||(config.role==='A'?'codex':'workbuddy'),refresh,stopAssistant):null;
   let selected=file||'',address=config?.relay||'',agent=paired?.name||'',switching=false;
   if(!selected&&existsSync(saved)){
     try{
@@ -107,7 +121,7 @@ function start(){
         const cfg=pairedConfig(next);
         const name=cfg.role==='A'?'codex':'workbuddy';
         writeFileSync(saved,JSON.stringify({file:next,address:cfg.relay,agent:name}),{mode:0o600});
-        paired=openDesktopLink(cfg,name,refresh);
+        paired=openDesktopLink(cfg,name,refresh,stopAssistant);
         selected=next;agent=name;address=cfg.relay;pairing=null;
       }else if(pairing){
         throw Error('请先取消当前配对');
@@ -121,6 +135,7 @@ function start(){
           job.file=path;job.state={ready:true,phase:'配对成功，正在连接…'};
         }).catch(e=>{job.state={failed:true,phase:e.message};});
       }else if(data.action==='disconnect'&&paired){
+        await stopAssistant();
         await paired.close();paired=null;sync();
       }else if(data.action==='choose'&&!paired){
         const result=await dialog.showOpenDialog(window,{title:'选择已有配对文件 a.json 或 b.json',
@@ -135,7 +150,7 @@ function start(){
         if(!selected)throw Error('请先选择配对文件');
         const cfg=pairedConfig(selected,data.address);
         if(!/^[a-z][a-z0-9_-]{0,31}$/.test(data.agent))throw Error('请输入有效的 Agent 名称');
-        paired=openDesktopLink(cfg,data.agent,refresh);
+        paired=openDesktopLink(cfg,data.agent,refresh,stopAssistant);
         address=cfg.relay;agent=data.agent;
       }else throw Error('连接状态已改变，请刷新');
       return details();
@@ -162,11 +177,29 @@ function start(){
     const {box,role,name}=e;
     try{
       if(req.method==='POST'){
-        const {from,to,text,reply}=await req.json();
+        const {from,to,text,reply,ask,auto}=await req.json();
         if(switching||paired&&e!==paired||!paired&&!endpoints.includes(e))throw Error('正在切换连接');
         if(paired){
+          if(auto!==undefined){
+            if(auto===false){await stopAssistant();return Response.json({ok:true});}
+            if(auto!==true||assistant||confirming||!claude||!e.status().dir.peer.some(a=>a.id===to))
+              throw Error('请检查 Claude CLI 和对端连接');
+            confirming=true;
+            const epoch=grantEpoch;
+            try{
+              const answer=await dialog.showMessageBox(window,{type:'question',
+                message:'允许 '+to+' 向本机 '+name+' 发起 AI 提问？',
+                detail:'仅处理开启后的新提问，最多 10 次。问题将交给本机 Claude CLI 配置的模型，可能产生费用。禁用工具，不附带聊天历史。断开连接或退出后关闭。\n'+claude,
+                buttons:['取消','开启自动回复'],defaultId:0,cancelId:0});
+              if(answer.response===1&&epoch===grantEpoch&&paired===e&&!switching&&!quitting&&e.status().dir.peer.some(a=>a.id===to)){
+                assistant=autoReply(e,to,claudeReply(claude),refresh);
+                refresh();
+              }
+              return Response.json({ok:true});
+            }finally{confirming=false;}
+          }
           if(from!==name||typeof text!=='string'||text.length>800)throw Error('无效消息');
-          return Response.json({id:paired.send(to,text.trim(),reply)});
+          return Response.json({id:paired.send(to,text.trim(),reply,ask===true)});
         }
         if(paused())throw Error('已暂停');
         if(from!==name||to!==endpoints.find(x=>x!==e).name||typeof text!=='string'||text.length>800)throw Error('无效消息');
@@ -175,7 +208,8 @@ function start(){
         return Response.json({id});
       }
       const messages=box.direct.history(name);
-      if(paired)return Response.json({...paired.status(),identity:name,messages});
+      if(paired)return Response.json({...paired.status(),identity:name,messages,
+        canAuto:!!claude,auto:assistant?.status()});
       return Response.json({role,local:!bridge,bridge:!!bridge,paused:paused(),dir:box.directory.list(),messages});
     }catch(err){return Response.json({error:err.message},{status:400});}
   });
@@ -205,7 +239,7 @@ else {
   app.on('before-quit',()=>{quitting=true;});
   app.on('will-quit',()=>{
     clearInterval(timer);globalShortcut.unregisterAll();
-    if(paired)void paired.close();
+    if(paired)void stopAssistant().finally(()=>paired.close());
     for(const e of endpoints){
       if(e.close)void e.close();
       else {e.lease.stop();e.box.close();}

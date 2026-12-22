@@ -63,14 +63,16 @@ button:disabled{opacity:.45;cursor:default}
 #connectPanel{max-height:90vh;overflow:auto}
 #connectPanel hr{margin:10px 0}
 #connectPanel label{margin:9px 0 4px}
+#auto,#ask{font-size:14px;white-space:nowrap;color:var(--a);font-weight:600}
+#ask:disabled,#auto:disabled{opacity:.55}
 </style>
 <main><header><span class="symbol">✳</span><div class="brand">Multi-Agent</div><div class="fill"></div><nav><button onclick="go(0)">总览</button><button onclick="go(1)">设备拓扑</button><button onclick="go(2)">协作会话</button><button onclick="go(3)">事件日志</button></nav><div class="fill"></div><button id="settings" hidden>连接设置</button><mark id="badge">连接中</mark><button id="refresh" title="刷新">↻</button></header>
 <div id="hero"><div class="heroText"><div class="micro"><span id="date"></span>　/　ENGINEERING DESK</div><h1>协作日报</h1><p id="counts"></p></div></div>
 <section class="block" id="people"><h2>协作成员</h2><select id="identity" aria-label="本端身份"></select><div id="routes"></div><small id="mode"></small></section>
 <section class="block" id="map"><div class="row"><h2>设备拓扑</h2><div class="fill"></div><button onclick="zoom=Math.max(.8,zoom-.1);draw()">−</button><button onclick="zoom=1;draw()">复位</button><button onclick="zoom=Math.min(1.08,zoom+.1);draw()">＋</button><button onclick="go(view===1?0:1)">↗</button></div><div class="chart"></div><div id="status"></div></section>
-<section class="block" id="chat"><div class="row"><h2 id="title">协作会话</h2><div class="fill"></div><input id="search" placeholder="搜索消息" aria-label="搜索消息"><button onclick="go(view===2?0:2)">↗</button></div>
+<section class="block" id="chat"><div class="row"><h2 id="title">协作会话</h2><div class="fill"></div><button type="button" id="auto" hidden>自动回复</button><input id="search" placeholder="搜索消息" aria-label="搜索消息"><button onclick="go(view===2?0:2)">↗</button></div>
 <div id="feed"></div><div id="err" role="alert"></div><button id="quote"></button>
-<form><textarea aria-label="消息" rows="2" maxlength="800" placeholder="输入消息，Enter 发送"></textarea><button id="send" class="send" disabled>发送 ↗</button></form><small id="help"></small></section>
+<form><textarea aria-label="消息" rows="2" maxlength="800" placeholder="输入消息，Enter 发送"></textarea><button id="ask" type="button" hidden disabled>AI 提问</button><button id="send" class="send" disabled>发送 ↗</button></form><small id="help"></small></section>
 <section class="block" id="events"><div class="row"><h2>事件日志</h2><div class="fill"></div><div class="row filters"><button onclick="filter=0;logs()">全部</button><button onclick="filter=1;logs()">连接</button><button onclick="filter=2;logs()">消息</button></div><button onclick="go(view===3?0:3)">↗</button></div><div id="list"></div></section></main>
 <dialog id="connectPanel" aria-labelledby="connectTitle">
 <div class="micro">PAPERDESK　/　WSS</div>
@@ -140,12 +142,19 @@ function render(){
  draw(); logs();
  $('help').textContent=paused?'已暂停发送':!ids(dir.local).includes(me)||!ids(dir.peer).includes(peer)?'双方登记有效后可发送':'普通消息不会调用模型。送达仅表示对端已入库。';
  $('send').disabled=busy||paused||!ids(dir.local).includes(me)||!ids(dir.peer).includes(peer);
+ const auto=state.auto;
+ $('auto').hidden=$('ask').hidden=!state.transport;
+ $('ask').disabled=$('send').disabled;
+ $('auto').disabled=!auto&&(!state.canAuto||$('send').disabled);
+ $('auto').textContent=auto?'关闭自动回复':state.canAuto?'开启自动回复':'未找到 Claude CLI';
+ if(auto)$('help').textContent='Claude CLI · '+auto.peer+' · '+(auto.error?'调用失败，已暂停，请关闭后重试':auto.busy?'正在回复…':auto.remaining?'剩余 '+auto.remaining+' 次，仅响应 AI 提问':'次数已用完，请关闭后重新开启');
+ else if(state.transport&&!$('send').disabled)$('help').textContent='Enter 发送普通消息。AI 提问可能触发对端模型并产生费用。';
  const list=messages.filter(m=>mine(m)===me&&other(m)===peer&&m.text.toLowerCase().includes($('search').value.toLowerCase()));
  const sig=JSON.stringify([key(),list]);if(signature===sig)return;
  const f=$('feed'),bottom=!signature||f.scrollHeight-f.scrollTop-f.clientHeight<60;signature=sig;
  f.innerHTML=list.map(m=>{
  const out=m.direction==='out',parent=m.reply&&messages.find(x=>x.id===m.reply);
- return '<div class="msg '+(out?'out':'')+'"><div><b>'+esc(label(m.from))+'</b>　<small>'+new Date(m.at).toLocaleString('zh-CN')+'</small><br>'+(parent?'<small>回复 · '+esc(parent.text.slice(0,45))+'</small><br>':'')+'<p>'+esc(m.text)+'</p><small>'+(m.kind?'API 提问 · ':'')+(state.bridge&&m.state==="delivered"?"已送达收件箱":labels[m.state])+'</small>'+(!out&&!m.kind?'<button data-reply="'+esc(m.id)+'">回复</button>':'')+'</div></div>';
+ return '<div class="msg '+(out?'out':'')+'"><div><b>'+esc(label(m.from))+'</b>　<small>'+new Date(m.at).toLocaleString('zh-CN')+'</small><br>'+(parent?'<small>回复 · '+esc(parent.text.slice(0,45))+'</small><br>':'')+'<p>'+esc(m.text)+'</p><small>'+(m.kind?'AI 提问 · ':'')+(state.bridge&&m.state==="delivered"?"已送达收件箱":labels[m.state])+'</small>'+(!out?'<button data-reply="'+esc(m.id)+'">回复</button>':'')+'</div></div>';
  }).join('')||'<div class="empty">'+($('search').value?'没有匹配的消息':'暂无消息')+'</div>';
  if(bottom)f.scrollTop=f.scrollHeight;
 }
@@ -163,11 +172,22 @@ $('feed').onclick=e=>{if(state?.role===role&&e.target.dataset.reply){reply=e.tar
 $('quote').onclick=()=>{reply=null;$('quote').textContent=''};
 $('search').oninput=render;
 $('refresh').onclick=load;
+$('auto').onclick=async()=>{
+ if(!state?.transport)return;
+ $('auto').disabled=true;
+ try{await api(role,{auto:!state.auto,to:peer});$('err').textContent='';}
+ catch(err){$('err').textContent=err.message;}
+ finally{load();}
+};
 input.onkeydown=e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.isComposing){e.preventDefault();input.form.requestSubmit()}};
-input.form.onsubmit=async e=>{
+input.form.onsubmit=e=>sendMessage(e,false);
+$('ask').onclick=e=>sendMessage(e,true);
+async function sendMessage(e,ask){
  e.preventDefault();if($('send').disabled||busy||!input.value.trim()||state?.role!==role)return;
+ if(ask&&reply){$('err').textContent='请先取消引用，再发起 AI 提问';return;}
+ $('ask').disabled=true;
  busy=true;$('send').disabled=true;$('identity').disabled=true;input.disabled=true;$('err').textContent='';
- try{await api(role,{from:me,to:peer,text:input.value,reply});drafts.delete(key());input.value='';$('quote').click();$('search').value='';signature=''}
+ try{await api(role,{from:me,to:peer,text:input.value,reply,ask});drafts.delete(key());input.value='';$('quote').click();$('search').value='';signature=''}
  catch(err){$('err').textContent=err.message}
  finally{busy=false;input.disabled=false;$('identity').disabled=false;input.focus();load()}
 };

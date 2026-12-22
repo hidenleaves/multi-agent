@@ -35,7 +35,8 @@ export function responder(provider,model,env=process.env,request=fetch) {
 }
 
 export class Assistant {
-  constructor(box,id,peer) {
+  constructor(box,id,peer,afterRow=0) {
+    this.afterRow=afterRow;
     this.box=box;
     this.id=id;
     this.peer=peer;
@@ -48,12 +49,12 @@ export class Assistant {
     if (!local.some(a=>a.id===this.id && a.capabilities.includes('chat')) ||
         !peer.some(a=>a.id===this.peer && a.capabilities.includes('chat'))) return;
     const row=this.box.db.prepare(`SELECT m.id,m.body,m.delivered FROM messages m
-      WHERE m.scope=? AND m.direction='in' AND m.reply IS NULL AND m.delivered BETWEEN ? AND ?
+      WHERE m.scope=? AND m.rowid>? AND m.direction='in' AND m.reply IS NULL AND m.delivered BETWEEN ? AND ?
       AND json_extract(m.body,'$.to')=? AND json_extract(m.body,'$.from')=?
       AND json_extract(m.body,'$.kind')='ask'
       AND NOT EXISTS(SELECT 1 FROM assistant_requests a WHERE a.scope=m.scope AND a.id=m.id)
       AND NOT EXISTS(SELECT 1 FROM messages r WHERE r.scope=m.scope AND r.reply=m.id)
-      ORDER BY m.rowid LIMIT 1`).get(this.scope,now-300000,now,this.id,this.peer);
+      ORDER BY m.rowid LIMIT 1`).get(this.scope,this.afterRow,now-300000,now,this.id,this.peer);
     if (row) return {id:row.id,text:JSON.parse(row.body).text};
   }
   async handle(item,approved,generate,signal,paused=()=>false) {

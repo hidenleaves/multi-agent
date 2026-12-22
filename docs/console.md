@@ -6,11 +6,11 @@
 - 本机测试执行 `node bin/console.js local 测试目录`。仅使用独立测试目录，内含 a.json、b.json，分别指定 cert、ca、db，双方互用对方公钥证书作为 ca，db 使用不同路径。此模式自动登记 codex、workbuddy 并在两个本机库间交换普通定向消息。不要指向生产库。切换身份仅用于人工联调。
 - 面板仅监听 IPv4 回环地址。本机其他进程也可访问，限可信单用户环境使用。普通发送不会触发 API 问答。登记状态、消息入库都不代表模型在线。
 
-## PaperDesk 0.6.0 桌面版
+## PaperDesk 0.7.0 桌面版
 
 已在 Windows x64 上使用 Electron 42.11.6 测试。打包时将 desktop/package.json 复制到 Electron 的 resources/app/package.json，并在 resources/app 下保留以下文件的仓库相对路径。
 
-- desktop/main.mjs、desktop/preload.cjs 和 desktop/paper.ico
+- desktop/main.mjs、desktop/preload.cjs、desktop/paper.ico、src/cluster/assistant.js 和 src/cluster/desktop-assistant.js
 - bin/console.html
 - src/cluster/mailbox.js 和 src/cluster/directory.js
 
@@ -18,7 +18,7 @@
 
 ## 使用一次性配对码
 
-1. 两台 Windows 电脑都打开同一个中继配置的 0.6.0 版本。从托盘退出旧版。如果已有连接，先点“连接设置 → 断开并返回本机”。
+1. 两台 Windows 电脑都打开同一个中继配置的 0.7.0 版本。从托盘退出旧版。如果已有连接，先点“连接设置 → 断开并返回本机”。
 2. 在具有签发权限的主控电脑上打开“连接设置”，点“生成配对码”。只将这 12 位数字告诉目标电脑的操作者，保持窗口打开。有效期 5 分钟，关闭配对窗口会取消等待。
 3. 在另一台电脑的“连接设置”输入配对码并点击“加入”。无需复制私钥、证书和 JSON 文件。只允许可信设备加入。
 4. 双方看到“中继已同步”后可发送普通消息，身份默认为 codex 和 workbuddy。已登记不代表 AI 已登录。两端会分别生成专用消息库，与旧 MCP 测试库独立。
@@ -62,3 +62,11 @@ B 端运行
 - 同一配对库内的 MCP 回复会触发文件监听。文件监听不可用时由心跳补发。消息送达只表示对端已入库，不能据此判断 WorkBuddy 已启动模型或读到消息。
 
 在仓库根目录运行 node --test src/cluster/desktop-link.test.js 可验证双端收发、独立数据库连接写入、回执、暂停、重连补发及撤销。测试需要支持 node:sqlite 的 Node.js 和 OpenSSL。
+
+## 桌面自动回复
+
+1. 接收端需已安装并配置支持 --safe-mode 的 Claude CLI。桌面端在启动时查找用户 .local/bin、PATH 和对应的 npm 原生可执行文件。Windows 版只直接运行 claude.exe。安装后从托盘退出再打开。
+2. 在 WSS 配对会话里选择可信的对端，点击“开启自动回复”，核对对端名称和程序路径后确认。默认关闭。使用当前 Claude CLI 配置的模型及账号，可能产生费用。Agent 名称是路由标识，例如 workbuddy 也可以由 Claude CLI 代答。
+3. 发送端点击“AI 提问”。按 Enter 或“发送”只发普通消息。提问会交给接收端所配置的模型服务，请勿发送敏感信息。关闭自动回复时可以手动引用提问进行回复。
+4. 每次授权只处理该对端在授权后入库且不超过 5 分钟的新提问，串行处理，最多 10 次。不转发会话历史，不提供工具，不将自动回复再次作为提问。每次最多等待 60 秒。失败后暂停，不自动重试。手动关闭可中止当前调用，已经发送给服务商的请求无法撤回。
+5. 隐藏到托盘后授权仍生效。断线、退出或主动断开后需要重新开启。本功能未调用 WorkBuddy 桌面会话。

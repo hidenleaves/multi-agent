@@ -46,7 +46,7 @@ export function watchOutbox(box,file,notify){
 }
 
 // A desktop endpoint exchanges messages only. Never lease jobs or accept receipts.
-export function openDesktopLink(c,name,onChange=()=>{}){
+export function openDesktopLink(c,name,onChange=()=>{},onDisconnect=()=>{}){
   const {role}=c;
   for(const f of [c.key,c.cert,c.ca,c.relayCA])if(!existsSync(f))throw Error('缺少配对文件 '+basename(f));
   const pin=fingerprint(c.ca);
@@ -123,7 +123,7 @@ export function openDesktopLink(c,name,onChange=()=>{}){
         phase=e.message==='设备未配对或已撤销'?e.message:(reason||'连接中断')+'，正在重试';
       }finally{
         wake=null;realtime=false;link?.close();connected=false;lastSync=Date.now();
-        if(!signal.aborted)onChange();
+        if(!signal.aborted){onDisconnect();onChange();}
       }
       if(!signal.aborted){if(phase==='双向认证成功')phase='连接中断，正在重试';await wait(2000);}
     }
@@ -147,10 +147,11 @@ export function openDesktopLink(c,name,onChange=()=>{}){
     return {role,dir,local:false,paused,transport:'WSS',realtime,phase:dir.fresh?'中继已同步':phase};
   }
   return {role,name,box,status,
-    send(to,text,reply){
+    send(to,text,reply,ask=false){
       const s=status();
       if(s.paused||!s.dir.fresh)throw Error('对端未同步或已暂停');
-      const id=box.direct.send(name,to,text,reply||null);
+      if(ask&&reply)throw Error('AI 提问不能引用其他消息');
+      const id=ask?box.direct.ask(name,to,text):box.direct.send(name,to,text,reply||null);
       wake?.();
       return id;
     },
