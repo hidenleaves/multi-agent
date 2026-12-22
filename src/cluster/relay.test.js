@@ -7,6 +7,7 @@ import {fixture} from '../../scripts/tls-fixture.js';
 import {relay,session,client} from './relay.js';
 import {Queue} from './queue.js';
 import {Mailbox} from './mailbox.js';
+import {Assistant} from './assistant.js';
 import {execute} from './service.js';
 
 test('WSS relay preserves paired identity, native hash and receipt', {timeout:12000},async t=>{
@@ -79,11 +80,22 @@ test('WSS relay preserves paired identity, native hash and receipt', {timeout:12
       await link.poll([],undefined,inbox);
       assert.equal(out.direct.history('codex').at(-1).text,'不被阻塞');
       assert.deepEqual(out.direct.history('away'),[]);
+      out.directory.register('helper',['chat']);
+      inbox.directory.register('writer',['chat']);
+      await link.poll([],undefined,inbox);
+      out.direct.ask('helper','writer','测试问题');
+      await link.poll([],undefined,inbox);
+      const listener=new Assistant(inbox,'writer','helper');
+      await listener.handle(listener.next(),true,async text=>'回复：'+text,new AbortController().signal);
+      await link.poll([],undefined,inbox);
+      assert.equal(out.direct.history('helper').at(-1).text,'回复：测试问题');
+      assert.equal(listener.next(),undefined);
+      assert.equal(new Assistant(out,'helper','writer').next(),undefined);
       aLease.stop();
       inbox.enqueue('已收到',id);
       await link.poll([],undefined,inbox);
       assert.equal(out.history()[0].state,'replied');
-      assert.deepEqual(inbox.directory.list().peer,[]);
+      assert.deepEqual(inbox.directory.list().peer.map(x=>x.id),['helper']);
       assert.equal(out.history()[1].body,'已收到');
       assert.equal(inbox.history()[1].state,'delivered');
     } finally { out.close(); inbox.close(); }

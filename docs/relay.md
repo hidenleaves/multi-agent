@@ -110,3 +110,25 @@ node bin/agents.js A inbox codex
 ```
 
 inbox 展示该本地 Agent 收发的定向记录。发件时双方必须有有效登记，投递前失去登记则等待同名 ID 重新上线。两端确认协议支持后才传输，旧版不会收到降级的普通消息。delivered 表示对端设备已入库，不代表 AI 已读或执行。设备证书认证设备，Agent 名由本机声明；不同 ID 共用同一 SQLite 文件，按名称筛选不提供本机用户之间的权限隔离。请勿复用已注销的 Agent 名来表示不同身份。
+
+## P2.3 前台问答监听器
+
+只处理指定配对设备上指定名称的 ask 请求，普通 send 和回复不会触发模型。依赖 P2.2 的主控、Worker 与登记进程。双方名称均须登记 chat。使用独立 API 账户计费，不会接管现有桌面会话。监听器不加载项目或历史，不提供工具。设备可以自行声明 Agent 名称，身份信任边界仍为设备。
+
+先在接收端本地设置 ANTHROPIC_API_KEY 或 OPENAI_API_KEY。不要把密钥发到聊天、写入仓库或放进命令行。以下 MODEL 替换为账户可用的模型 ID。B 在自己的项目目录选择其中一种方式运行：
+
+```powershell
+node bin/respond.js B claude codex anthropic MODEL confirm 1
+node bin/respond.js B claude codex anthropic MODEL auto 1
+```
+
+默认 confirm，输入 y 才将问题正文发给模型供应商并把回答回传给对端。auto 会自动处理最近 5 分钟内收到且未处理的问题，包括启动前的积压问题。末尾数字限制本次进程最多发起 1 到 10 次调用，非金额上限。每次最多 512 输出 token，超时 60 秒。按 Ctrl+C 退出。PAUSE 文件阻止新的处理，无法撤回已发出的请求。失败、拒绝或崩溃中断的请求不会自动重试；重新提问需新 ID。队列和回复保存在本地消息库。
+
+A 发问并查收回复：
+
+```powershell
+node bin/agents.js A ask codex claude "请用一句话说明消息去重的作用"
+node bin/agents.js A inbox codex
+```
+
+反向问答可在 A 运行 node bin/respond.js A codex claude openai MODEL confirm 1。无监听器时，ask 只会进入收件箱。delivered 只代表入库。监听器不能唤醒桌面客户端，不能自动修改代码。

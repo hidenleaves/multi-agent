@@ -73,11 +73,11 @@ class DirectMessages {
     this.store.scope=box.scope+'/direct-v1';
   }
   decode(body) {
-    const {from,to,text}=JSON.parse(body);
+    const {from,to,text,kind}=JSON.parse(body);
     if (![from,to].every(x=>typeof x==='string' && /^[a-z][a-z0-9_-]{0,31}$/.test(x)) ||
         typeof text!=='string' || !text.trim() || /[\x00-\x08\x0b-\x1f\x7f-\x9f]/.test(text))
       throw Error('Invalid directed message');
-    return {from,to,text};
+    return {from,to,text,...(kind==='ask'?{kind}:{})};
   }
   parent(id,direction) {
     const row=this.box.db.prepare('SELECT body FROM messages WHERE scope=? AND id=? AND direction=?')
@@ -85,7 +85,10 @@ class DirectMessages {
     if (!row) throw Error('Unknown directed message');
     return this.decode(row.body);
   }
-  send(from,to,text,reply=null) {
+  ask(from,to,text) {
+    return this.send(from,to,text,null,'ask');
+  }
+  send(from,to,text,reply=null,kind=undefined) {
     const {local,peer}=this.box.directory.list();
     if (!local.some(x=>x.id===from) || !peer.some(x=>x.id===to))
       throw Error('Both agents must be registered and the peer directory fresh');
@@ -93,7 +96,7 @@ class DirectMessages {
       const original=this.parent(reply,'in');
       if (original.to!==from || original.from!==to) throw Error('Reply route mismatch');
     }
-    const body=JSON.stringify({from,to,text});
+    const body=JSON.stringify({from,to,text,kind});
     this.decode(body);
     return this.store.enqueue(body,reply);
   }
