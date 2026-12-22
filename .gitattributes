@@ -1,1 +1,2 @@
 deploy/ubuntu/*.sh text eol=lf
+deploy/pair/*.sh text eol=lf

@@ -6,21 +6,22 @@ import { X509Certificate, randomUUID } from 'node:crypto';
 import { once } from 'node:events';
 import { setTimeout as sleep } from 'node:timers/promises';
 import WebSocket, { createWebSocketStream } from 'ws';
-import { Queue } from './queue.js';
 import { Mailbox } from './mailbox.js';
-import { worker } from './worker.js';
-import { providers } from '../providers/registry.js';
 
 const read = fs.readFileSync;
 const keys = c => ({key:read(c.key), cert:read(c.cert), minVersion:'TLSv1.3'});
 const limits = {maxPayload:65536, perMessageDeflate:false};
 
-async function connect(c, controller) {
+async function connect(c, controller, signal) {
+  signal?.throwIfAborted();
   const url = new URL(c.relay);
   if (url.protocol !== 'wss:' || url.pathname !== '/pair' || url.username || url.password)
     throw Error('Expected wss://host:port/pair');
   const ws = new WebSocket(url,{...keys(c),...limits,ca:read(c.relayCA),handshakeTimeout:8000});
   ws.on('error',()=>ws.terminate());
+  const cancel=()=>ws.terminate();
+  signal?.addEventListener('abort',cancel,{once:true});
+  ws.once('close',()=>signal?.removeEventListener('abort',cancel));
   const waiting = setTimeout(()=>ws.terminate(),60000);
   try {
     await new Promise((resolve,reject)=>{
@@ -75,12 +76,27 @@ async function* packets(socket) {
 const send = (socket,packet)=>socket.write(JSON.stringify(packet)+'\n');
 const native = ['resources','sha256'];
 
-export async function session(c,q) {
-  const socket = await connect(c,true);
-  let box;
+export async function session(c,q,signal) {
+  const socket = await connect(c,true,signal);
+  let box, realtime=false, timer;
+  // At most one outstanding idle request. A wake carries no message data.
+  function wake(){
+    if(!timer)return;
+    clearTimeout(timer);timer=null;
+    if(!socket.destroyed)send(socket,{wake:1});
+  }
+  const unsubscribe=q.subscribe?.(wake);
   try {
     const fingerprint = socket.getPeerCertificate().fingerprint256;
-    for await (const {hello,capabilities,receipt,mailVersion,mail} of packets(socket)) {
+    for await (const {hello,capabilities,receipt,mailVersion,mail,idle,interrupt,pushVersion} of packets(socket)) {
+      if(realtime && interrupt===1){wake();continue;}
+      if(timer)throw Error('Outstanding idle request');
+      if(realtime && idle===1){
+        const state=q.handshake(fingerprint);
+        timer=setTimeout(wake,5000);
+        if(state.paused||state.halted||box?.direct.packet().message||box?.pending())wake();
+        continue;
+      }
       if (mail!==undefined) {
         if (!box || mailVersion!==1) throw Error('Mail not negotiated');
         const state=q.handshake(fingerprint);
@@ -94,12 +110,15 @@ export async function session(c,q) {
           }
         }
         if (!send(socket,{mail:response})) await once(socket,'drain');
+        q.onSync?.();
         continue;
       }
       if (hello !== undefined) {
         if (typeof hello !== 'string' || hello.length !== 36 || capabilities !== undefined || receipt !== undefined)
           throw Error('Invalid hello');
-        if (!send(socket,{hello,version:1,...q.handshake(fingerprint)})) await once(socket,'drain');
+        realtime=pushVersion===1 && !!unsubscribe;
+        q.onMode?.(realtime);
+        if (!send(socket,{hello,version:1,pushVersion:realtime?1:undefined,...q.handshake(fingerprint)})) await once(socket,'drain');
         continue;
       }
       if (!Array.isArray(capabilities) || capabilities.some(x=>!native.includes(x)))
@@ -113,22 +132,37 @@ export async function session(c,q) {
       }
       if (!send(socket,packet)) await once(socket,'drain');
     }
-  } finally { box?.close(); socket.destroy(); }
+  } finally { clearTimeout(timer);unsubscribe?.();box?.close();socket.destroy(); }
 }
 
-export async function client(c) {
-  const socket = await connect(c,false);
+export async function client(c,signal) {
+  const socket = await connect(c,false,signal);
   const input = packets(socket);
-  let negotiated=false, directory=false, direct=false, ack, directAck;
+  let negotiated=false, directory=false, direct=false, ack, directAck, realtime=false, waiting=false;
   return {
     close:()=>socket.destroy(),
-    async hello() {
+    get realtime(){return realtime;},
+    get needsSync(){return !negotiated||!!ack||!!directAck;},
+    async idle(){
+      if(!realtime||waiting)throw Error('Invalid idle request');
+      waiting=true;
+      try{
+        send(socket,{idle:1});
+        const {value}=await input.next();
+        if(value?.wake!==1)throw Error('Missing wake response');
+      }finally{waiting=false;}
+    },
+    interrupt(){
+      if(waiting&&!socket.destroyed)send(socket,{interrupt:1});
+    },
+    async hello(push=false) {
       const hello=randomUUID();
-      send(socket,{hello});
+      send(socket,{hello,pushVersion:push?1:undefined});
       const {value}=await input.next();
       if (value?.hello!==hello || value.version!==1 || typeof value.id!=='string' ||
           typeof value.paused!=='boolean' || typeof value.halted!=='boolean')
         throw Error('Handshake failed. Check pairing and update the controller.');
+      realtime=push&&value.pushVersion===1;
       return {id:value.id,version:value.version,paused:value.paused,halted:value.halted};
     },
     async poll(capabilities,receipt,box) {
@@ -163,6 +197,7 @@ export async function runRelay(action,c) {
     return server.listen(c.port ?? 9443,c.host,()=>console.log(server.address()));
   }
   if (action === 'relay-serve') {
+    const {Queue}=await import('./queue.js');
     const q = new Queue(c.db);
     for (;;) {
       try { await session(c,q); }
@@ -178,6 +213,8 @@ export async function runRelay(action,c) {
     } finally { link.close(); }
     return;
   }
+  const {providers}=await import('../providers/registry.js');
+  const {worker}=await import('./worker.js');
   const registry = providers(c);
   const box=new Mailbox(c);
   let link;

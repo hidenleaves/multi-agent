@@ -1,14 +1,24 @@
 import {app, BrowserWindow, Menu, Tray, protocol, dialog, globalShortcut} from 'electron';
-import {readFileSync,existsSync} from 'node:fs';
+import {readFileSync,existsSync,writeFileSync} from 'node:fs';
+import {pairCode,issuerFile} from '../src/cluster/pair-code.js';
 import {join,resolve,basename} from 'node:path';
 import {Mailbox} from '../src/cluster/mailbox.js';
+import {openDesktopLink,pairedConfig,watchOutbox} from '../src/cluster/desktop-link.js';
 
 const origin='paper://desk';
 protocol.registerSchemesAsPrivileged([{scheme:'paper',privileges:{standard:true,secure:true,supportFetchAPI:true}}]);
 app.setAppUserModelId('MultiAgent.PaperDesk');
 const icon=join(app.getAppPath(),'desktop','paper.ico');
-let window, tray, quitting=false, timer;
+let window, tray, quitting=false, timer, paired;
 const endpoints=[];
+let refreshTimer;
+function refresh(){
+  if(refreshTimer||quitting)return;
+  refreshTimer=setTimeout(()=>{
+    refreshTimer=null;
+    if(window&&!window.isDestroyed()&&!quitting)window.webContents.send('inbox-changed');
+  },25);
+}
 function show(){
   if(!window)return;
   if(window.isMinimized())window.restore();
@@ -31,7 +41,24 @@ function localInbox(){
 }
 function start(){
   const root=app.getPath('userData');
-  const bridge=localInbox();
+  const profilePath=join(app.getAppPath(),'desktop','relay-profile.json');
+  const profile=existsSync(profilePath)?JSON.parse(readFileSync(profilePath,'utf8')):null;
+  const issuer=profile&&issuerFile(profile,join(app.getPath('appData'),'PaperDeskPair'));
+  const saved=join(root,'last-pair.json');
+  let pairing=null;
+  app.on('before-quit',()=>pairing?.abort.abort());
+  const arg=k=>process.argv.find(x=>x.startsWith('--'+k+'='))?.slice(k.length+3);
+  const file=arg('paired');
+  const config=file?pairedConfig(file,arg('relay')):null;
+  paired=config?openDesktopLink(config,arg('agent')||(config.role==='A'?'codex':'workbuddy'),refresh):null;
+  let selected=file||'',address=config?.relay||'',agent=paired?.name||'',switching=false;
+  if(!selected&&existsSync(saved)){
+    try{
+      const last=JSON.parse(readFileSync(saved,'utf8'));
+      if(existsSync(last.file)){selected=last.file;address=last.address;agent=last.agent;}
+    }catch{}
+  }
+  const bridge=paired?null:localInbox();
   const paused=()=>Boolean(bridge&&existsSync(bridge.pause));
   for(const [role,name] of [['A','codex'],['B','workbuddy']]){
     const box=bridge?new Mailbox(bridge[role]):Mailbox.desktop(join(root,role),role);
@@ -43,7 +70,7 @@ function start(){
     for(const e of endpoints){
       if(!e.lease.beat())e.lease=e.box.directory.register(e.name,['chat']);
     }
-    if(paused())return;
+    if(paired||paused())return;
     const [a,b]=endpoints.map(e=>e.box);
     a.directory.receive(b.directory.local());
     b.directory.receive(a.directory.local());
@@ -51,16 +78,72 @@ function start(){
       const packet=x.direct.packet();
       if(packet.message){
         const {from,to}=x.direct.decode(packet.message.body);
-        if(from===(x===a?'codex':'workbuddy')&&to===(x===a?'workbuddy':'codex'))
+        if(from===(x===a?'codex':'workbuddy')&&to===(x===a?'workbuddy':'codex')){
           x.direct.accept({ack:y.direct.accept(packet)});
+          refresh();
+        }
       }
     }
   }
   sync();
+  if(bridge){
+    const stop=watchOutbox(endpoints[1].box,bridge.B.db+'.messages.db',()=>{if(!paired)sync();});
+    app.once('before-quit',stop);
+  }
   timer=setInterval(()=>{try{sync()}catch(e){console.error(e.message)}},2000);
+  function details(){
+    const role=selected?basename(selected)[0].toUpperCase():'';
+    return {active:!!paired,role,file:selected?basename(selected):'',address,agent,
+      service:profile?.url,canCreate:!!issuer&&existsSync(issuer),invite:pairing?.state};
+  }
+  async function configure(data){
+    if(switching)throw Error('连接切换中');
+    switching=true;
+    try{
+      if(data.action==='cancel'){
+        pairing?.abort.abort();pairing=null;
+      }else if(data.action==='finish'&&pairing?.file&&!paired){
+        const next=pairing.file;
+        const cfg=pairedConfig(next);
+        const name=cfg.role==='A'?'codex':'workbuddy';
+        writeFileSync(saved,JSON.stringify({file:next,address:cfg.relay,agent:name}),{mode:0o600});
+        paired=openDesktopLink(cfg,name,refresh);
+        selected=next;agent=name;address=cfg.relay;pairing=null;
+      }else if(pairing){
+        throw Error('请先取消当前配对');
+      }else if(['create','join'].includes(data.action)&&!paired&&profile){
+        const token=data.action==='create'?readFileSync(issuer):null;
+        const job={abort:new AbortController(),state:{phase:'正在连接配对服务…'}};
+        pairing=job;
+        pairCode({profile,root,token,code:data.code,signal:job.abort.signal,
+          onCode:(code,expires)=>{job.state={code,expires,phase:'等待另一台电脑输入配对码'};}
+        }).then(path=>{
+          job.file=path;job.state={ready:true,phase:'配对成功，正在连接…'};
+        }).catch(e=>{job.state={failed:true,phase:e.message};});
+      }else if(data.action==='disconnect'&&paired){
+        await paired.close();paired=null;sync();
+      }else if(data.action==='choose'&&!paired){
+        const result=await dialog.showOpenDialog(window,{title:'选择已有配对文件 a.json 或 b.json',
+          properties:['openFile'],filters:[{name:'配对配置',extensions:['json']}]});
+        if(!result.canceled){
+          const next=result.filePaths[0];
+          if(!/^[ab]\.json$/i.test(basename(next)))throw Error('请选择 a.json 或 b.json');
+          selected=next;
+          agent=details().role==='A'?'codex':'workbuddy';
+        }
+      }else if(data.action==='connect'&&!paired){
+        if(!selected)throw Error('请先选择配对文件');
+        const cfg=pairedConfig(selected,data.address);
+        if(!/^[a-z][a-z0-9_-]{0,31}$/.test(data.agent))throw Error('请输入有效的 Agent 名称');
+        paired=openDesktopLink(cfg,data.agent,refresh);
+        address=cfg.relay;agent=data.agent;
+      }else throw Error('连接状态已改变，请刷新');
+      return details();
+    }finally{switching=false;}
+  }
   const page=readFileSync(join(app.getAppPath(),'bin','console.html'),'utf8')
     .replace('本机联调 · 可切换 A / B 身份','本机联调 · 两端均由你操作，未调用 AI')
-    .replace('暂无消息','暂无消息。发送后切换到另一端即可回复。');
+    .replace('暂无消息','暂无消息。选择已登记的对端开始会话。');
   protocol.handle('paper',async req=>{
     const u=new URL(req.url);
     if(u.host!=='desk')return new Response(null,{status:403});
@@ -68,29 +151,43 @@ function start(){
       'Content-Type':'text/html; charset=utf-8',
       'Content-Security-Policy':"default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
     }});
-    const e=endpoints.find(x=>'/'+x.role===u.pathname);
-    if(!e||(bridge&&e.role!=='A')||req.headers.get('x-console')!=='1')return new Response(null,{status:403});
+    if(u.pathname==='/connection'&&req.headers.get('x-console')==='1'){
+      try{return Response.json(req.method==='GET'?details():await configure(await req.json()));}
+      catch(err){return Response.json({error:err.message},{status:400});}
+    }
+    const e=paired?(u.pathname==='/'+paired.role?paired:null):endpoints.find(x=>'/'+x.role===u.pathname);
+    if(paired&&!e&&req.method==='GET'&&req.headers.get('x-console')==='1')
+      return Response.json({roles:[paired.role]},{status:404});
+    if(!e||(!paired&&bridge&&e.role!=='A')||req.headers.get('x-console')!=='1')return new Response(null,{status:403});
     const {box,role,name}=e;
     try{
       if(req.method==='POST'){
         const {from,to,text,reply}=await req.json();
+        if(switching||paired&&e!==paired||!paired&&!endpoints.includes(e))throw Error('正在切换连接');
+        if(paired){
+          if(from!==name||typeof text!=='string'||text.length>800)throw Error('无效消息');
+          return Response.json({id:paired.send(to,text.trim(),reply)});
+        }
         if(paused())throw Error('已暂停');
         if(from!==name||to!==endpoints.find(x=>x!==e).name||typeof text!=='string'||text.length>800)throw Error('无效消息');
         const id=box.direct.send(from,to,text.trim(),reply||null);
+        try{sync();}catch(err){console.error(err.message);}
         return Response.json({id});
       }
       const messages=box.direct.history(name);
+      if(paired)return Response.json({...paired.status(),identity:name,messages});
       return Response.json({role,local:!bridge,bridge:!!bridge,paused:paused(),dir:box.directory.list(),messages});
     }catch(err){return Response.json({error:err.message},{status:400});}
   });
   Menu.setApplicationMenu(null);
   window=new BrowserWindow({width:1440,height:960,minWidth:900,minHeight:660,icon,
-    backgroundColor:'#f5f0e5',show:false,webPreferences:{sandbox:true,contextIsolation:true,nodeIntegration:false}});
+    backgroundColor:'#f5f0e5',show:false,webPreferences:{preload:join(app.getAppPath(),'desktop','preload.cjs'),sandbox:true,contextIsolation:true,nodeIntegration:false}});
   window.webContents.setWindowOpenHandler(()=>({action:'deny'}));
   window.webContents.on('will-navigate',ev=>ev.preventDefault());
   window.webContents.session.setPermissionRequestHandler((_w,_p,cb)=>cb(false));
   window.on('close',ev=>{if(!quitting){ev.preventDefault();window.hide();}});
   window.once('ready-to-show',show);
+  window.on('show',refresh);
   tray=new Tray(icon);
   tray.setToolTip('纸上工作室 · 双击打开');
   tray.on('double-click',show);
@@ -108,7 +205,11 @@ else {
   app.on('before-quit',()=>{quitting=true;});
   app.on('will-quit',()=>{
     clearInterval(timer);globalShortcut.unregisterAll();
-    for(const {lease,box} of endpoints){lease.stop();box.close();}
+    if(paired)void paired.close();
+    for(const e of endpoints){
+      if(e.close)void e.close();
+      else {e.lease.stop();e.box.close();}
+    }
     tray?.destroy();
   });
   app.whenReady().then(start).catch(e=>{dialog.showErrorBox('纸上工作室',e.message);app.quit();});

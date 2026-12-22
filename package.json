@@ -61,6 +61,7 @@
   },
   "dependencies": {
     "gray-matter": "^4.0.3",
+    "node-forge": "1.4.0",
     "ws": "^8.23.4"
   },
   "engines": {

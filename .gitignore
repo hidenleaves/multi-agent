@@ -8,3 +8,5 @@ node_modules/
 *.db-wal
 *.db-shm
 *.db-journal
+*.issuer
+desktop/relay-profile.json

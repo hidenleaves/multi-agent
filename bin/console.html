@@ -46,15 +46,55 @@ button:disabled{opacity:.45;cursor:default}
 .detail #chat{border-right:none}.detail #people{overflow:auto}.detail #people .person{flex-direction:row}
 @media(max-width:1200px){main{padding:20px;gap:14px}nav{gap:15px}.brand{font-size:25px}.log{gap:10px!important}#hero:after{font-size:105px}.chart{margin:0!important}.branch button{font-size:13px}}
 @media(max-width:960px){main,main.detail{display:flex;flex-direction:column;height:auto;padding:16px;gap:18px}header,.detail header{flex-wrap:wrap;gap:10px;padding-bottom:12px}nav{order:5;width:100%;justify-content:space-between;gap:6px}nav button{font-size:14px}.heroText h1{font-size:35px}#hero:after{font-size:64px}#hero p{font-size:13px}.block{flex:none}#chat{order:1;height:540px;border-right:none;padding-right:0}#people{order:2;max-height:280px}#map{order:3;min-height:280px}#events{order:4;height:380px}.detail #people{order:5}.detail #map{height:530px}.detail #events{height:550px}.log{flex-wrap:wrap}.log span{width:100%}#title{max-width:45%;overflow-wrap:anywhere}.row{gap:8px}#search{width:100px}}
-.msg.out p{background:none}.msg{font-size:15px}.detail #people .person{text-align:left}#title{overflow-wrap:anywhere}#quote{max-height:48px;overflow:auto}</style>
-<main><header><span class="symbol">✳</span><div class="brand">Multi-Agent</div><div class="fill"></div><nav><button onclick="go(0)">总览</button><button onclick="go(1)">设备拓扑</button><button onclick="go(2)">协作会话</button><button onclick="go(3)">事件日志</button></nav><div class="fill"></div><mark id="badge">连接中</mark><button id="refresh" title="刷新">↻</button></header>
+.msg.out p{background:none}.msg{font-size:15px}.detail #people .person{text-align:left}#title{overflow-wrap:anywhere}#quote{max-height:48px;overflow:auto}
+#connectPanel{width:min(510px,94vw);padding:28px;color:var(--ink);background:var(--bg);border:1px solid var(--ink);box-shadow:0 24px 80px #241d1840}
+#connectPanel::backdrop{background:#241d1866}
+#connectPanel h2{font-size:28px}
+#connectPanel label{display:block;font-weight:600;margin:18px 0 6px}
+#connectPanel input{width:100%;font-size:15px;padding:10px}
+#connectPanel .row{margin-top:14px}
+#choose{border:1px solid var(--a);color:var(--a);padding:6px 12px}
+#connectPanel hr{border:none;border-top:1px solid var(--line);margin:16px 0}
+#connError,#settings{color:var(--a);overflow-wrap:anywhere}
+#connectPanel button[hidden]{display:none}
+#digits{font:bold 34px Consolas,monospace;text-align:center;letter-spacing:2px;color:var(--a);margin:12px 0;user-select:text}
+#createCode,#cancelCode{font-weight:600;color:var(--a)}
+#service{display:block;margin:7px 0}
+#connectPanel{max-height:90vh;overflow:auto}
+#connectPanel hr{margin:10px 0}
+#connectPanel label{margin:9px 0 4px}
+</style>
+<main><header><span class="symbol">✳</span><div class="brand">Multi-Agent</div><div class="fill"></div><nav><button onclick="go(0)">总览</button><button onclick="go(1)">设备拓扑</button><button onclick="go(2)">协作会话</button><button onclick="go(3)">事件日志</button></nav><div class="fill"></div><button id="settings" hidden>连接设置</button><mark id="badge">连接中</mark><button id="refresh" title="刷新">↻</button></header>
 <div id="hero"><div class="heroText"><div class="micro"><span id="date"></span>　/　ENGINEERING DESK</div><h1>协作日报</h1><p id="counts"></p></div></div>
 <section class="block" id="people"><h2>协作成员</h2><select id="identity" aria-label="本端身份"></select><div id="routes"></div><small id="mode"></small></section>
 <section class="block" id="map"><div class="row"><h2>设备拓扑</h2><div class="fill"></div><button onclick="zoom=Math.max(.8,zoom-.1);draw()">−</button><button onclick="zoom=1;draw()">复位</button><button onclick="zoom=Math.min(1.08,zoom+.1);draw()">＋</button><button onclick="go(view===1?0:1)">↗</button></div><div class="chart"></div><div id="status"></div></section>
 <section class="block" id="chat"><div class="row"><h2 id="title">协作会话</h2><div class="fill"></div><input id="search" placeholder="搜索消息" aria-label="搜索消息"><button onclick="go(view===2?0:2)">↗</button></div>
 <div id="feed"></div><div id="err" role="alert"></div><button id="quote"></button>
 <form><textarea aria-label="消息" rows="2" maxlength="800" placeholder="输入消息，Enter 发送"></textarea><button id="send" class="send" disabled>发送 ↗</button></form><small id="help"></small></section>
-<section class="block" id="events"><div class="row"><h2>事件日志</h2><div class="fill"></div><div class="row filters"><button onclick="filter=0;logs()">全部</button><button onclick="filter=1;logs()">连接</button><button onclick="filter=2;logs()">消息</button></div><button onclick="go(view===3?0:3)">↗</button></div><div id="list"></div></section></main><script>
+<section class="block" id="events"><div class="row"><h2>事件日志</h2><div class="fill"></div><div class="row filters"><button onclick="filter=0;logs()">全部</button><button onclick="filter=1;logs()">连接</button><button onclick="filter=2;logs()">消息</button></div><button onclick="go(view===3?0:3)">↗</button></div><div id="list"></div></section></main>
+<dialog id="connectPanel" aria-labelledby="connectTitle">
+<div class="micro">PAPERDESK　/　WSS</div>
+<div class="row"><h2 id="connectTitle">设备连接</h2><div class="fill"></div><button id="dismiss" aria-label="关闭设置">关闭 ×</button></div>
+<hr>
+<div id="fast" hidden>
+<div id="normal">
+<div class="row"><b>首次配对</b><div class="fill"></div><button id="createCode" type="button">生成配对码 ↗</button></div>
+<small id="service"></small>
+<div class="row"><input id="pairDigits" inputmode="numeric" autocomplete="off" maxlength="16" placeholder="输入 12 位配对码"><button class="send" id="joinCode">加入</button></div>
+</div>
+<div id="waiting" hidden>
+<div id="digits"></div><p id="progress" role="status"></p>
+<div class="row"><small id="expire"></small><div class="fill"></div><button id="cancelCode">取消配对</button></div>
+</div>
+<hr></div>
+<div id="manual"><small>仅选择自己信任的配对文件。先退出该端已有的中继进程和同名 Agent。连接后只交换目录和消息。</small>
+<div class="row"><button id="choose">选择配对文件</button><b id="chosen"></b></div>
+<label for="relayUrl">中继地址</label><input id="relayUrl" placeholder="wss://relay.example.org:9443/pair" spellcheck="false">
+<label for="agentName">本端 Agent 名称</label><input id="agentName" maxlength="32" placeholder="codex 或 workbuddy" spellcheck="false">
+</div><hr><div id="connError" role="alert"></div>
+<div class="row"><small id="connPhase"></small><div class="fill"></div><button class="send" id="toggleLink">连接</button></div>
+</dialog>
+<script>
 const $=id=>document.getElementById(id),input=document.querySelector('textarea');
 const esc=s=>String(s).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;');
 const label=id=>id==='codex'?'Codex':id==='workbuddy'?'WorkBuddy':id;
@@ -75,7 +115,7 @@ function render(){
  if(!state||state.role!==role)return;
  const {dir,local,messages,paused}=state;
  const mine=m=>m.direction==='out'?m.from:m.to,other=m=>m.direction==='out'?m.to:m.from;
- const self=unique([...ids(dir.local),...messages.map(mine)]);
+ const self=state.identity?[state.identity]:unique([...ids(dir.local),...messages.map(mine)]);
  me ||= self[0]||'';
  const peers=unique([...ids(dir.peer),...messages.filter(m=>mine(m)===me).map(other),...(peer?[peer]:[])]);
  peer ||= peers[0]||'';
@@ -90,8 +130,8 @@ function render(){
  }
  $('routes').innerHTML=(me?member(me,true):'')+peers.map(x=>member(x,false)).join('');
  $('title').textContent=label(peer)||'等待对端登记';
- $('mode').textContent=state.bridge?'WorkBuddy MCP · 已接入本机收件箱，模型读取状态未知':local?'本机联调 · 可切换 A / B 身份':'配对模式 · 端点 '+role;
- $('badge').textContent=paused?'已暂停':state.bridge?(dir.fresh?'MCP 收件箱':'等待同步'):local?'本机联调':dir.fresh?'目录已同步':'目录未同步';
+ $('mode').textContent=state.transport?('WSS 配对 · 端点 '+role+(state.realtime?' · 实时同步':' · 仅消息')):state.bridge?'WorkBuddy MCP · 已接入本机收件箱，模型读取状态未知':local?'本机联调 · 可切换 A / B 身份':'配对模式 · 端点 '+role;
+ $('badge').textContent=paused?'已暂停':state.transport?state.phase:state.bridge?(dir.fresh?'MCP 收件箱':'等待同步'):local?'本机联调':dir.fresh?'目录已同步':'目录未同步';
  const now=new Date();
  $('date').textContent=now.toLocaleDateString('zh-CN',{year:'numeric',month:'long',day:'numeric'});
  $('hero').dataset.day=String(now.getDate()).padStart(2,'0');
@@ -114,6 +154,7 @@ async function load(){
  try{let v=await api(role);if(n!==epoch)return;
  if(v.roles){role=v.roles[0];return load()}
  state=v;render();
+ if($('connectPanel').open)$('connPhase').textContent=$('badge').textContent;
  }catch(e){state=null;$('status').textContent='连接中断 · 显示上次数据';$('send').disabled=true;$('badge').textContent='控制台连接中断'}
 }
 $('identity').onchange=e=>{const [r,m]=e.target.value.split('/');change(r,m,'');$('send').disabled=true;load()};
@@ -149,12 +190,12 @@ function draw(){
     visible.map(a=>'<button data-role="'+r+'" data-agent="'+esc(a.id)+'" class="'+(a.id===selected?'selected':'')+'">'+esc(label(a.id))+'</button>').join('')+'</div>';
  }
  chart.innerHTML=branch(role,dir.local,me)+branch(role==='A'?'B':'A',dir.peer,peer);
- $('status').textContent=(state.bridge?'本机 MCP 消息库':local?'本机消息库直连':'配对目录')+' · '+(paused?'暂停':dir.fresh?'目录有效':'尚未同步');
+ $('status').textContent=(state.transport?state.phase:state.bridge?'本机 MCP 消息库':local?'本机消息库直连':'配对目录')+' · '+(paused?'暂停':dir.fresh?'目录有效':'尚未同步');
 }
 document.querySelector('.chart').onclick=e=>{
  const b=e.target.closest('button');if(!b||busy||!state)return;
  const own=b.dataset.role===role;
- if(own&&b.dataset.agent!==me)change(role,b.dataset.agent,'');
+ if(own&&state.identity&&b.dataset.agent!==me)return; if(own&&b.dataset.agent!==me)change(role,b.dataset.agent,'');
  if(!own&&b.dataset.agent!==peer)change(role,me,b.dataset.agent);
  go(2);render()
 }
@@ -171,5 +212,67 @@ function logs(){
  $('list').innerHTML=list.sort((a,b)=>b[0]-a[0]).map(([t,k,s])=>'<div class="log"><time>'+new Date(t).toLocaleString('zh-CN')+'</time><strong>'+k+'</strong><span>'+s+'</span></div>').join('')||'<small>暂无记录</small>';
  document.querySelectorAll('.filters button').forEach((b,i)=>b.classList.toggle('on',i===filter))
 }
-go(0);load();setInterval(load,2000);
+go(0);if(location.protocol==='paper:'){
+ let active=false,pending=false,tracking=false;
+ const panel=$('connectPanel');
+ $('settings').hidden=false;
+ function display(v,keepAddress=false){
+   active=v.active;
+   const task=v.invite;
+   tracking=!!task;
+   $('fast').hidden=active||!v.service;
+   $('normal').hidden=tracking;
+   $('waiting').hidden=!tracking;
+   $('manual').hidden=$('toggleLink').hidden=tracking;
+   $('createCode').hidden=!v.canCreate;
+   $('service').textContent=v.canCreate?'在此生成，或输入另一台电脑的配对码。':'输入主控电脑生成的配对码，自动创建本机证书。';
+   $('digits').textContent=task?.code?.match(/.{4}/g)?.join(' ')||'';
+   $('progress').textContent=task?.phase||'';
+   $('expire').textContent=task?.expires?'剩余 '+Math.max(0,Math.ceil((task.expires-Date.now())/1000))+' 秒 · 仅分享给可信设备':'';
+   $('cancelCode').textContent=task?.failed?'返回重试':'取消配对';
+   if(task?.ready)setTimeout(()=>configure('finish'),0);
+   $('chosen').textContent=v.file?'端点 '+v.role+' · '+v.file:'请选择 a.json 或 b.json';
+   $('choose').hidden=active;
+   if(!keepAddress)$('relayUrl').value=v.address;
+   $('agentName').value=v.agent;
+   $('relayUrl').disabled=$('agentName').disabled=active;
+   $('toggleLink').textContent=active?'断开并返回本机':'连接';
+   $('connPhase').textContent=$('badge').textContent;
+ }
+ async function configure(action){
+   if(pending||busy)return;
+   pending=true;$('connError').textContent='';
+   $('choose').disabled=$('toggleLink').disabled=$('dismiss').disabled=true;
+   try{
+     const v=await api('connection',action?{action,code:$('pairDigits').value.replace(/[ -]/g,''),address:$('relayUrl').value.trim(),agent:$('agentName').value.trim()}:null);
+     display(v,action==='choose');
+     if(action==='join'||action==='cancel')$('pairDigits').value='';
+     if(action==='finish'||action==='connect'||action==='disconnect'){
+       ++epoch;state=null;drafts.clear();role=v.active?v.role:'A';me=peer=signature=input.value=$('search').value='';
+       $('quote').click();$('err').textContent='';$('send').disabled=true;
+       for(const id of ['feed','routes','list','identity','title'])$(id).replaceChildren();
+       panel.close();go(0);await load();
+     }
+   }catch(e){$('connError').textContent=e.message}
+   finally{pending=false;$('choose').disabled=$('toggleLink').disabled=$('dismiss').disabled=false}
+ }
+ $('settings').onclick=()=>{if(!busy){panel.showModal();configure()}};
+ $('choose').onclick=()=>configure('choose');
+ const startPair=action=>{
+   if((input.value||[...drafts.values()].some(Boolean))&&!confirm('配对成功后会切换会话，清空未发送草稿。继续吗？'))return;
+   configure(action)
+ };
+ $('createCode').onclick=()=>startPair('create');
+ $('joinCode').onclick=()=>startPair('join');
+ $('cancelCode').onclick=()=>configure('cancel');
+ setInterval(()=>{if(panel.open&&tracking&&!pending)configure()},800);
+ $('dismiss').onclick=()=>{if(tracking)configure('cancel');panel.close()};
+ panel.oncancel=e=>{if(pending)e.preventDefault();else if(tracking)configure('cancel')};
+ $('toggleLink').onclick=()=>{
+   if((input.value||[...drafts.values()].some(Boolean))&&!confirm('切换连接将清空未发送的草稿，继续吗？'))return;
+   configure(active?'disconnect':'connect')
+ };
+}
+window.paperDesk?.onChange(load);
+load();setInterval(load,window.paperDesk?10000:2000);
 </script></html>
