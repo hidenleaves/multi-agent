@@ -6,9 +6,14 @@ import {readFileSync} from 'node:fs';
 const uuid = x => typeof x==='string' && /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(x);
 export const fingerprint = path => new X509Certificate(readFileSync(path)).fingerprint256;
 
+const localScope=Symbol('desktop-local');
 export class Mailbox {
+  static desktop(db,role) {
+    if(!['A','B'].includes(role)) throw Error('Unknown local endpoint');
+    return new Mailbox({db,[localScope]:'desktop-local/'+role});
+  }
   constructor(c) {
-    this.scope=[fingerprint(c.cert),fingerprint(c.ca)].join('/');
+    this.scope=c[localScope]??[fingerprint(c.cert),fingerprint(c.ca)].join('/');
     this.db=new DatabaseSync((c.db ?? c.pauseFile)+'.messages.db');
     this.db.exec(`
       PRAGMA busy_timeout=5000;
