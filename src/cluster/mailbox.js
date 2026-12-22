@@ -1,4 +1,5 @@
 import {DatabaseSync} from 'node:sqlite';
+import {Directory} from './directory.js';
 import {randomUUID,X509Certificate} from 'node:crypto';
 import {readFileSync} from 'node:fs';
 
@@ -17,6 +18,7 @@ export class Mailbox {
         delivered INTEGER, PRIMARY KEY(scope,id));
       CREATE INDEX IF NOT EXISTS outgoing ON messages(scope,direction,delivered);
     `);
+    this.directory=new Directory(this);
   }
   close() { this.db.close(); }
   enqueue(body,reply=null) {

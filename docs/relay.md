@@ -82,3 +82,18 @@ node bin/chat.js A history
 out 表示本机发出，in 表示对方发来。queued 表示已在本地排队，delivered 表示对端数据库已确认写入，received 表示已接收，replied 表示已有引用该消息的回复。时间为 Unix 毫秒。文本不会触发命令或 Agent 执行。消息 JSON 字符串最多 4096 字节，不要发送密钥。历史以明文保存在本机 SQLite 中，按双方证书指纹隔离。更新证书前先确认没有未送达消息。certs 检查本机、对端和中继证书，在剩余 72 小时内提示续期，不会自动修改证书。
 
 默认读取 Windows 原配对目录，可设置 MULTI_AGENT_DIR 指向配置目录。暂停期间停止交换，重连按本机写入顺序补发。相同 ID 的重复投递只入库一次。设备撤销后拒绝交换。
+
+## P2 手动登记与发现
+
+双方更新后重启 relay-serve 和 relay-worker，中继无需更新。旧客户端仍可收发消息。仅在本人同意向配对设备展示声明时，另开终端启动登记进程。下列示例分别在 A 和 B 执行。
+
+```powershell
+node bin/agents.js A announce codex review code
+node bin/agents.js B announce claude docs test
+```
+
+在各自项目根目录运行 `node bin/agents.js A list` 或 `node bin/agents.js B list`。local 是本机声明，peer 是对端声明，peerUpdated 是最近一次接收目录的本机 Unix 毫秒时间。fresh 为 false 表示尚未同步或超过 15 秒未更新，此时隐藏旧目录。fresh 为 true 且 peer 为空代表对方当前没有登记。
+
+每端最多 8 个 ID，以小写字母开头，其余允许小写字母、数字、下划线或连字符，最长 32 字符。能力可选 chat、review、code、test、docs。按 Ctrl+C 撤回，异常退出后本地心跳最多保留 15 秒。网络断开后对端快照也有独立的 15 秒有效期。暂停时不交换目录。使用原配对证书隔离数据，配置目录同 chat.js。
+
+身份由设备自行声明，登记程序每 4 秒续期。这里没有检查 AI 客户端登录、授予执行权限或自动读取消息。请勿将声明当成可执行授权。

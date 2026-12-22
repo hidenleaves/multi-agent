@@ -45,17 +45,24 @@ test('WSS relay preserves paired identity, native hash and receipt', {timeout:12
     const inbox=new Mailbox({...cfg,pauseFile:file('pause')});
     try {
       const id=out.enqueue('你好，B');
+      const aLease=out.directory.register('codex',['review']);
+      inbox.directory.register('claude',['docs','test']);
       await link.poll([],undefined,inbox);
       assert.equal(inbox.history().length,0);
       q.admin('pause','B');
       await link.poll([],undefined,inbox);
+      assert.equal(out.directory.list().fresh,false);
       assert.equal(inbox.history().length,0);
       q.admin('resume','B');
       await link.poll([],undefined,inbox);
       assert.equal(inbox.history()[0].body,'你好，B');
+      assert.deepEqual(out.directory.list().peer,[{id:'claude',capabilities:['docs','test']}]);
+      assert.deepEqual(inbox.directory.list().peer,[{id:'codex',capabilities:['review']}]);
+      aLease.stop();
       inbox.enqueue('已收到',id);
       await link.poll([],undefined,inbox);
       assert.equal(out.history()[0].state,'replied');
+      assert.deepEqual(inbox.directory.list().peer,[]);
       assert.equal(out.history()[1].body,'已收到');
       assert.equal(inbox.history()[1].state,'delivered');
     } finally { out.close(); inbox.close(); }

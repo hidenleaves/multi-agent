@@ -86,6 +86,10 @@ export async function session(c,q) {
         const state=q.handshake(fingerprint);
         const response=state.paused || state.halted ? {} :
           {ack:box.accept(mail),message:box.pending()};
+        if (!state.paused && !state.halted && mail.directory!==undefined) {
+          box.directory.receive(mail.directory);
+          response.directory=box.directory.local();
+        }
         if (!send(socket,{mail:response})) await once(socket,'drain');
         continue;
       }
@@ -101,6 +105,7 @@ export async function session(c,q) {
       if (mailVersion===1) {
         box ??= new Mailbox(c);
         packet.mailVersion=1;
+        packet.directoryVersion=1;
       }
       if (!send(socket,packet)) await once(socket,'drain');
     }
@@ -110,7 +115,7 @@ export async function session(c,q) {
 export async function client(c) {
   const socket = await connect(c,false);
   const input = packets(socket);
-  let negotiated=false, ack;
+  let negotiated=false, directory=false, ack;
   return {
     close:()=>socket.destroy(),
     async hello() {
@@ -124,15 +129,19 @@ export async function client(c) {
     },
     async poll(capabilities,receipt,box) {
       if (box && negotiated && !receipt) {
-        send(socket,{mailVersion:1,mail:{ack,message:box.pending()}});
+        send(socket,{mailVersion:1,mail:{ack,message:box.pending(),
+          directory:directory?box.directory.local():undefined}});
         const response=await input.next();
         if (!response.value?.mail) throw Error('Missing mail response');
         ack=box.accept(response.value.mail);
+        if (directory && response.value.mail.directory!==undefined)
+          box.directory.receive(response.value.mail.directory);
       }
       send(socket,{capabilities,receipt,mailVersion:box?1:undefined});
       const {value,done} = await input.next();
       if (done) throw Error('Controller disconnected');
       negotiated=value.mailVersion===1;
+      directory=value.directoryVersion===1;
       if (value.job && !native.includes(value.tool)) throw Error('Unsupported tool');
       return value;
     }
