@@ -19,6 +19,7 @@ export class Mailbox {
       CREATE INDEX IF NOT EXISTS outgoing ON messages(scope,direction,delivered);
     `);
     this.directory=new Directory(this);
+    this.direct=new DirectMessages(this);
   }
   close() { this.db.close(); }
   enqueue(body,reply=null) {
@@ -61,5 +62,69 @@ export class Mailbox {
         THEN 'replied' WHEN direction='in' THEN 'received'
         WHEN delivered IS NULL THEN 'queued' ELSE 'delivered' END AS state
       FROM messages m WHERE scope=? ORDER BY rowid`).all(this.scope);
+  }
+}
+
+// Reuse the transactional outbox under a separate scope, never visible to v1 peers.
+class DirectMessages {
+  constructor(box) {
+    this.box=box;
+    this.store=Object.create(box);
+    this.store.scope=box.scope+'/direct-v1';
+  }
+  decode(body) {
+    const {from,to,text}=JSON.parse(body);
+    if (![from,to].every(x=>typeof x==='string' && /^[a-z][a-z0-9_-]{0,31}$/.test(x)) ||
+        typeof text!=='string' || !text.trim() || /[\x00-\x08\x0b-\x1f\x7f-\x9f]/.test(text))
+      throw Error('Invalid directed message');
+    return {from,to,text};
+  }
+  parent(id,direction) {
+    const row=this.box.db.prepare('SELECT body FROM messages WHERE scope=? AND id=? AND direction=?')
+      .get(this.store.scope,id,direction);
+    if (!row) throw Error('Unknown directed message');
+    return this.decode(row.body);
+  }
+  send(from,to,text,reply=null) {
+    const {local,peer}=this.box.directory.list();
+    if (!local.some(x=>x.id===from) || !peer.some(x=>x.id===to))
+      throw Error('Both agents must be registered and the peer directory fresh');
+    if (reply!==null) {
+      const original=this.parent(reply,'in');
+      if (original.to!==from || original.from!==to) throw Error('Reply route mismatch');
+    }
+    const body=JSON.stringify({from,to,text});
+    this.decode(body);
+    return this.store.enqueue(body,reply);
+  }
+  reply(from,id,text) {
+    return this.send(from,this.parent(id,'in').from,text,id);
+  }
+  history(id) {
+    return this.store.history().map(({body,...row})=>({...row,...this.decode(body)}))
+      .filter(row=>(row.direction==='in'?row.to:row.from)===id);
+  }
+  packet(ack) {
+    const {local,peer}=this.box.directory.list();
+    const ids=agents=>JSON.stringify(agents.map(x=>x.id));
+    const message=this.box.db.prepare(`SELECT id,at,body,reply FROM messages
+      WHERE scope=? AND direction='out' AND delivered IS NULL
+      AND json_extract(body,'$.from') IN (SELECT value FROM json_each(?))
+      AND json_extract(body,'$.to') IN (SELECT value FROM json_each(?))
+      ORDER BY rowid LIMIT 1`).get(this.store.scope,ids(local),ids(peer));
+    return {ack,message};
+  }
+  accept({ack,message}) {
+    if (message) {
+      const {from,to}=this.decode(message.body);
+      if (message.reply!=null) {
+        const original=this.parent(message.reply,'out');
+        if (original.from!==to || original.to!==from) throw Error('Reply route mismatch');
+      }
+      const {local,peer}=this.box.directory.list();
+      if (!local.some(x=>x.id===to) || !peer.some(x=>x.id===from))
+        return this.store.accept({ack});
+    }
+    return this.store.accept({ack,message});
   }
 }

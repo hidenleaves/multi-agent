@@ -97,3 +97,16 @@ node bin/agents.js B announce claude docs test
 每端最多 8 个 ID，以小写字母开头，其余允许小写字母、数字、下划线或连字符，最长 32 字符。能力可选 chat、review、code、test、docs。按 Ctrl+C 撤回，异常退出后本地心跳最多保留 15 秒。网络断开后对端快照也有独立的 15 秒有效期。暂停时不交换目录。使用原配对证书隔离数据，配置目录同 chat.js。
 
 身份由设备自行声明，登记程序每 4 秒续期。这里没有检查 AI 客户端登录、授予执行权限或自动读取消息。请勿将声明当成可执行授权。
+
+## P2.2 定向文字消息
+
+双方更新后重启主控和 Worker，保留现有登记进程。用 list 确认双方登记有效。发送和回复格式如下，ID 替换成收到的定向消息 UUID。
+
+```powershell
+node bin/agents.js A send codex claude "请确认收到"
+node bin/agents.js B inbox claude
+node bin/agents.js B reply claude ID "已收到"
+node bin/agents.js A inbox codex
+```
+
+inbox 展示该本地 Agent 收发的定向记录。发件时双方必须有有效登记，投递前失去登记则等待同名 ID 重新上线。两端确认协议支持后才传输，旧版不会收到降级的普通消息。delivered 表示对端设备已入库，不代表 AI 已读或执行。设备证书认证设备，Agent 名由本机声明；不同 ID 共用同一 SQLite 文件，按名称筛选不提供本机用户之间的权限隔离。请勿复用已注销的 Agent 名来表示不同身份。

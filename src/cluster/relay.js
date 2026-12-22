@@ -89,6 +89,9 @@ export async function session(c,q) {
         if (!state.paused && !state.halted && mail.directory!==undefined) {
           box.directory.receive(mail.directory);
           response.directory=box.directory.local();
+          if (mail.directVersion===1 && mail.direct) {
+            response.direct=box.direct.packet(box.direct.accept(mail.direct));
+          }
         }
         if (!send(socket,{mail:response})) await once(socket,'drain');
         continue;
@@ -106,6 +109,7 @@ export async function session(c,q) {
         box ??= new Mailbox(c);
         packet.mailVersion=1;
         packet.directoryVersion=1;
+        packet.directVersion=1;
       }
       if (!send(socket,packet)) await once(socket,'drain');
     }
@@ -115,7 +119,7 @@ export async function session(c,q) {
 export async function client(c) {
   const socket = await connect(c,false);
   const input = packets(socket);
-  let negotiated=false, directory=false, ack;
+  let negotiated=false, directory=false, direct=false, ack, directAck;
   return {
     close:()=>socket.destroy(),
     async hello() {
@@ -130,18 +134,22 @@ export async function client(c) {
     async poll(capabilities,receipt,box) {
       if (box && negotiated && !receipt) {
         send(socket,{mailVersion:1,mail:{ack,message:box.pending(),
+          directVersion:direct?1:undefined,direct:direct?box.direct.packet(directAck):undefined,
           directory:directory?box.directory.local():undefined}});
         const response=await input.next();
         if (!response.value?.mail) throw Error('Missing mail response');
         ack=box.accept(response.value.mail);
         if (directory && response.value.mail.directory!==undefined)
           box.directory.receive(response.value.mail.directory);
+        if (direct && response.value.mail.direct)
+          directAck=box.direct.accept(response.value.mail.direct);
       }
       send(socket,{capabilities,receipt,mailVersion:box?1:undefined});
       const {value,done} = await input.next();
       if (done) throw Error('Controller disconnected');
       negotiated=value.mailVersion===1;
       directory=value.directoryVersion===1;
+      direct=directory && value.directVersion===1;
       if (value.job && !native.includes(value.tool)) throw Error('Unsupported tool');
       return value;
     }
