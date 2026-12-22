@@ -60,3 +60,33 @@ test('session inbox limits routes, rejects replay, and delivers one authorized r
   x.direct.accept(y.direct.packet());
   assert.equal(x.direct.history('codex').at(-1).reply,id);
 });
+
+test('terminal watcher handles file events, restart and independent MCP notices', {timeout:8000}, async t=>{
+  const {watchInbox}=await import('./watch-inbox.js');
+  const {inbox}=await import('./inbox-mcp.js');
+  const {setTimeout:sleep}=await import('node:timers/promises');
+  const cleanup=[];
+  t.after(()=>cleanup.reverse().forEach(fn=>fn()));
+  const {file,cert}=fixture(t);
+  const a=cert('A'),b=cert('B');
+  const cfg={...b,ca:a.cert,db:file('b')};
+  const x=new Mailbox({...a,ca:b.cert,db:file('a')});
+  const y=new Mailbox(cfg), reader=new Mailbox(cfg);
+  cleanup.push(()=>x.close(),()=>y.close(),()=>reader.close());
+  x.directory.register('codex',['chat']);
+  y.directory.register('workbuddy',['chat']);
+  x.directory.receive(y.directory.local());
+  y.directory.receive(x.directory.local());
+  const events=[];
+  const start=()=>watchInbox(reader,cfg.db+'.messages.db','workbuddy','codex',()=>false,e=>events.push(e));
+  const stop=start();
+  cleanup.push(stop);
+  const id=x.direct.send('codex','workbuddy','secret text');
+  y.direct.accept(x.direct.packet());
+  for (let i=0;i<40 && !events.some(e=>e.messages?.length);i++) await sleep(100);
+  stop();
+  cleanup.push(start());
+  assert.deepEqual(events.flatMap(e=>e.messages??[]).map(m=>m.id),[id]);
+  assert.ok(!JSON.stringify(events).includes('secret text'));
+  assert.equal(inbox(y,'workbuddy','codex',()=>false)('relay_new').messages[0].id,id);
+});

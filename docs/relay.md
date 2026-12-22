@@ -177,3 +177,9 @@ claude mcp get multi-agent-inbox
 > 每次只调用一次 multi-agent-inbox 的 relay_new，不带参数。只报告新消息 ID 和收件时间。如果 fresh、localRegistered 或 peerRegistered 为 false，提示检查 Worker 和登记。若无法调用工具，报告失败并停止。不要读取正文、回复消息、调用其他工具或执行命令。
 
 首次运行包含历史未回复普通消息。每次最多领取 10 个提醒，领取时写入 SQLite 去重，跨会话有效。若领取后通知失败，使用 relay_inbox 查看仍待处理的消息，可传 id 精确查询。提醒不等于已读或回复。API 提问、引用回复及其他 Agent 的消息不进入提醒。PAUSE 文件阻止领取。停止定时任务可在 WorkBuddy 定时任务页面暂停。
+
+### 可选的本地终端提醒
+
+B 在项目目录的独立终端运行 `node bin/watch.js B workbuddy codex`，保持窗口运行，Ctrl+C 退出。A 可运行 `node bin/watch.js A codex workbuddy`。沿用现有配对和 Worker。无需新增计划任务。监听本地 SQLite 文件变更并每 15 秒补查；文件监听不可用时输出 fallback 并继续补查。终端仅输出登记状态变化、普通待回复消息 ID 和时间（delivered 为 Unix 毫秒），并在交互终端尝试响铃。不会调用模型、唤醒 WorkBuddy 或发送回复。
+
+提醒与 MCP relay_new 分开去重。首次启动会报告仍未回复的历史消息，即使 WorkBuddy 已经提醒过。同一通道领取后不重复提醒，崩溃时可用 relay_inbox 补查。PAUSE 文件暂停领取。WorkBuddy 的小时任务仍独立运行，若仅需终端提醒，可在确认终端正常后暂停小时任务以减少积分消耗。
