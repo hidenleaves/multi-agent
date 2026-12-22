@@ -7,6 +7,7 @@ import { once } from 'node:events';
 import { setTimeout as sleep } from 'node:timers/promises';
 import WebSocket, { createWebSocketStream } from 'ws';
 import { Queue } from './queue.js';
+import { Mailbox } from './mailbox.js';
 import { worker } from './worker.js';
 import { providers } from '../providers/registry.js';
 
@@ -76,9 +77,18 @@ const native = ['resources','sha256'];
 
 export async function session(c,q) {
   const socket = await connect(c,true);
+  let box;
   try {
     const fingerprint = socket.getPeerCertificate().fingerprint256;
-    for await (const {hello,capabilities,receipt} of packets(socket)) {
+    for await (const {hello,capabilities,receipt,mailVersion,mail} of packets(socket)) {
+      if (mail!==undefined) {
+        if (!box || mailVersion!==1) throw Error('Mail not negotiated');
+        const state=q.handshake(fingerprint);
+        const response=state.paused || state.halted ? {} :
+          {ack:box.accept(mail),message:box.pending()};
+        if (!send(socket,{mail:response})) await once(socket,'drain');
+        continue;
+      }
       if (hello !== undefined) {
         if (typeof hello !== 'string' || hello.length !== 36 || capabilities !== undefined || receipt !== undefined)
           throw Error('Invalid hello');
@@ -87,14 +97,20 @@ export async function session(c,q) {
       }
       if (!Array.isArray(capabilities) || capabilities.some(x=>!native.includes(x)))
         throw Error('Invalid capabilities');
-      if (!send(socket,q.poll(fingerprint,capabilities,receipt))) await once(socket,'drain');
+      const packet=q.poll(fingerprint,capabilities,receipt);
+      if (mailVersion===1) {
+        box ??= new Mailbox(c);
+        packet.mailVersion=1;
+      }
+      if (!send(socket,packet)) await once(socket,'drain');
     }
-  } finally { socket.destroy(); }
+  } finally { box?.close(); socket.destroy(); }
 }
 
 export async function client(c) {
   const socket = await connect(c,false);
   const input = packets(socket);
+  let negotiated=false, ack;
   return {
     close:()=>socket.destroy(),
     async hello() {
@@ -106,10 +122,17 @@ export async function client(c) {
         throw Error('Handshake failed. Check pairing and update the controller.');
       return {id:value.id,version:value.version,paused:value.paused,halted:value.halted};
     },
-    async poll(capabilities,receipt) {
-      send(socket,{capabilities,receipt});
+    async poll(capabilities,receipt,box) {
+      if (box && negotiated && !receipt) {
+        send(socket,{mailVersion:1,mail:{ack,message:box.pending()}});
+        const response=await input.next();
+        if (!response.value?.mail) throw Error('Missing mail response');
+        ack=box.accept(response.value.mail);
+      }
+      send(socket,{capabilities,receipt,mailVersion:box?1:undefined});
       const {value,done} = await input.next();
       if (done) throw Error('Controller disconnected');
+      negotiated=value.mailVersion===1;
       if (value.job && !native.includes(value.tool)) throw Error('Unsupported tool');
       return value;
     }
@@ -139,12 +162,14 @@ export async function runRelay(action,c) {
     return;
   }
   const registry = providers(c);
+  const box=new Mailbox(c);
   let link;
-  return worker(c,async (_,receipt)=>{
+  try { return await worker(c,async (_,receipt)=>{
     try {
       const caps = (await registry.capabilities()).filter(x=>native.includes(x));
       link ??= await client(c);
-      return await link.poll(caps,receipt);
+      return await link.poll(caps,receipt,box);
     } catch(e) { link?.close(); link=undefined; throw e; }
   },(_,packet)=>registry.execute(packet));
+  } finally { link?.close(); box.close(); }
 }

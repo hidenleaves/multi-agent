@@ -6,6 +6,7 @@ import {X509Certificate,createHash} from 'node:crypto';
 import {fixture} from '../../scripts/tls-fixture.js';
 import {relay,session,client} from './relay.js';
 import {Queue} from './queue.js';
+import {Mailbox} from './mailbox.js';
 import {execute} from './service.js';
 
 test('WSS relay preserves paired identity, native hash and receipt', {timeout:12000},async t=>{
@@ -24,7 +25,8 @@ test('WSS relay preserves paired identity, native hash and receipt', {timeout:12
   t.after(()=>q.db.close());
   q.admin('pair','B',new X509Certificate(fs.readFileSync(b.cert)).fingerprint256);
   q.admin('submit','B','sha256');
-  const serving=session({...common,...a,ca:b.cert},q);
+  const controller={...common,...a,ca:b.cert,db:file('a.db')};
+  const serving=session(controller,q);
   serving.catch(()=>{});
   const link=await client(cfg);
   try {
@@ -39,6 +41,24 @@ test('WSS relay preserves paired identity, native hash and receipt', {timeout:12
     assert.equal(job.tool,'sha256');
     const result=await execute(cfg,job);
     assert.equal((await link.poll([],result)).accepted,true);
+    const out=new Mailbox(controller);
+    const inbox=new Mailbox({...cfg,pauseFile:file('pause')});
+    try {
+      const id=out.enqueue('你好，B');
+      await link.poll([],undefined,inbox);
+      assert.equal(inbox.history().length,0);
+      q.admin('pause','B');
+      await link.poll([],undefined,inbox);
+      assert.equal(inbox.history().length,0);
+      q.admin('resume','B');
+      await link.poll([],undefined,inbox);
+      assert.equal(inbox.history()[0].body,'你好，B');
+      inbox.enqueue('已收到',id);
+      await link.poll([],undefined,inbox);
+      assert.equal(out.history()[0].state,'replied');
+      assert.equal(out.history()[1].body,'已收到');
+      assert.equal(inbox.history()[1].state,'delivered');
+    } finally { out.close(); inbox.close(); }
     q.admin('revoke','B');
     await assert.rejects(link.hello());
     assert.match(JSON.stringify(q.status().jobs),new RegExp(createHash('sha256').update('hello').digest('hex')));
@@ -79,4 +99,29 @@ test('CLI relay, controller and worker complete both tasks', {timeout:20000},asy
     await sleep(100);
   }
   assert.fail(logs.join(' '));
+});
+
+test('offline delivery survives restart, lost ACK and peer change',t=>{
+  const {cert,file}=fixture(t);
+  const a=cert('A'), b=cert('B'), c=cert('C');
+  const config={...a,db:file('a'),ca:b.cert};
+  let sender=new Mailbox(config);
+  const id=sender.enqueue('offline');
+  sender.close();
+  sender=new Mailbox(config);
+  const receiver=new Mailbox({...b,ca:a.cert,pauseFile:file('b')});
+  const other=new Mailbox({...config,ca:c.cert});
+  try {
+    assert.equal(other.pending(),undefined);
+    const message=sender.pending();
+    assert.equal(receiver.accept({message}),id);
+    assert.equal(receiver.accept({message}),id);
+    assert.equal(receiver.history().length,1);
+    assert.throws(()=>receiver.accept({message:{...message,body:'changed'}}));
+    assert.throws(()=>receiver.enqueue('x'.repeat(4097)));
+    assert.throws(()=>sender.enqueue('self reply',id));
+    sender.accept({ack:id});
+    assert.equal(sender.pending(),undefined);
+    assert.equal(sender.history()[0].state,'delivered');
+  } finally {sender.close();receiver.close();other.close();}
 });

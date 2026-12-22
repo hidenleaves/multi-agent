@@ -64,3 +64,21 @@ node bin/relay-b.js worker wss://203.0.113.1:9443/pair
 ```
 
 第一条命令只验证往返消息和设备身份，不更新在线时间、不领取任务。connected 为 true 表示握手成功。paused 表示主控暂停该设备，halted 表示全局停止，localPause 表示 B 本机存在 PAUSE 文件。确认状态后再运行第二条命令启动持续轮询。旧版 Worker 仍可正常连接新版主控。
+
+## 双向文字消息 v1
+
+A 和 B 都更新代码并重启各自的 relay-serve 和 relay-worker。中继无需更新。新旧版本混用时仍可执行原有只读任务，消息会保留在本地等待双方完成版本协商。单独运行 hello 不会收发消息。
+
+在项目根目录另开终端，A 和 B 分别使用自己的角色。示例中的 ID 替换为收到的消息 id。
+
+```powershell
+node bin/chat.js A certs
+node bin/chat.js A send "你好，B"
+node bin/chat.js B history
+node bin/chat.js B reply ID "已收到"
+node bin/chat.js A history
+```
+
+out 表示本机发出，in 表示对方发来。queued 表示已在本地排队，delivered 表示对端数据库已确认写入，received 表示已接收，replied 表示已有引用该消息的回复。时间为 Unix 毫秒。文本不会触发命令或 Agent 执行。消息 JSON 字符串最多 4096 字节，不要发送密钥。历史以明文保存在本机 SQLite 中，按双方证书指纹隔离。更新证书前先确认没有未送达消息。certs 检查本机、对端和中继证书，在剩余 72 小时内提示续期，不会自动修改证书。
+
+默认读取 Windows 原配对目录，可设置 MULTI_AGENT_DIR 指向配置目录。暂停期间停止交换，重连按本机写入顺序补发。相同 ID 的重复投递只入库一次。设备撤销后拒绝交换。
