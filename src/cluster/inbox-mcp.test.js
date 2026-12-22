@@ -22,6 +22,23 @@ test('session inbox limits routes, rejects replay, and delivers one authorized r
   x.direct.send('other','claude','different sender');
   const id=x.direct.send('codex','claude','你好');
   for(let i=0;i<3;i++) x.direct.accept({ack:y.direct.accept(x.direct.packet())});
+  async function check(paused=false) {
+    const frames=[{id:1,method:'initialize',params:{protocolVersion:'2025-06-18'}},
+      {method:'notifications/initialized'},{id:2,method:'tools/call',params:{name:'relay_new'}}];
+    const input=Readable.from(frames.map(f=>JSON.stringify({jsonrpc:'2.0',...f})+'\n'));
+    const output=new PassThrough();
+    let log='';
+    output.on('data',c=>log+=c);
+    await serveInbox(y,'claude','codex',()=>paused,input,output);
+    const result=JSON.parse(log.trim().split('\n').at(-1)).result;
+    if (paused) return result.isError;
+    return JSON.parse(result.content[0].text).messages;
+  }
+  assert.equal(await check(true),true);
+  const notices=await check();
+  assert.deepEqual(notices.map(x=>x.id),[id]);
+  assert.equal('text' in notices[0],false);
+  assert.deepEqual(await check(),[]);
   const reply={name:'relay_reply',arguments:{id,text:'收到'}};
   const packets=[['initialize',{protocolVersion:'2025-06-18'}],['notifications/initialized'],
     ['tools/list'],['tools/call',{name:'relay_inbox'}],['tools/call',{name:'agent.delegate'}],
@@ -33,7 +50,7 @@ test('session inbox limits routes, rejects replay, and delivers one authorized r
   output.on('data',c=>log+=c);
   await serveInbox(y,'claude','codex',()=>false,input,output);
   const rows=log.trim().split('\n').map(s=>JSON.parse(s));
-  assert.deepEqual(rows[1].result.tools.map(t=>t.name),['relay_inbox','relay_reply']);
+  assert.deepEqual(rows[1].result.tools.map(t=>t.name),['relay_new','relay_inbox','relay_reply']);
   const messages=i=>JSON.parse(rows[i].result.content[0].text).messages;
   assert.deepEqual(messages(2).map(m=>m.text),['你好']);
   assert.equal(rows[3].error.code,-32602);

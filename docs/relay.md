@@ -167,3 +167,13 @@ claude mcp get multi-agent-inbox
 只显示指定对端发来的最多 10 条最早未回复普通消息，不含 ask 及引用回复。一次回复后不再展示。读取的消息会进入当前模型上下文，可能传给所配置的模型服务。回复权限由 Claude Code 工具审批控制，请保留逐次确认。服务不会主动导出会话记录。PAUSE 文件会阻止查收和回复。移除配置用 claude mcp remove --scope local multi-agent-inbox。
 
 参考 [Claude Code MCP](https://code.claude.com/docs/en/mcp) 和 [会话定时任务](https://code.claude.com/docs/en/scheduled-tasks)。
+
+## WorkBuddy 本地定时查收
+
+更新 B 端仓库并重新加载 multi-agent-inbox，确认工具列表出现 relay_new。无需重启中继、Worker 或登记进程。按 [WorkBuddy 定时任务说明](https://www.codebuddy.cn/docs/workbuddy/From-Beginner-to-Expert-Guide/Function-Description/Automation-Guide) 选择本地任务和已启用此连接器的工作空间。先单次运行验证工具可用，再按需设置间隔。运行可能消耗积分，云端任务无法直接使用本地消息库。
+
+建议提示词：
+
+> 每次只调用一次 multi-agent-inbox 的 relay_new，不带参数。只报告新消息 ID 和收件时间。如果 fresh、localRegistered 或 peerRegistered 为 false，提示检查 Worker 和登记。若无法调用工具，报告失败并停止。不要读取正文、回复消息、调用其他工具或执行命令。
+
+首次运行包含历史未回复普通消息。每次最多领取 10 个提醒，领取时写入 SQLite 去重，跨会话有效。若领取后通知失败，使用 relay_inbox 查看仍待处理的消息，可传 id 精确查询。提醒不等于已读或回复。API 提问、引用回复及其他 Agent 的消息不进入提醒。PAUSE 文件阻止领取。停止定时任务可在 WorkBuddy 定时任务页面暂停。
