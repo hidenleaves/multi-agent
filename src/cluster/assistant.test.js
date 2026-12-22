@@ -59,3 +59,22 @@ test('text-only adapters bound output, reject redirects and omit history',async(
     assert.equal(await generate('hello',new AbortController().signal),'ok');
   }
 });
+
+test('DeepSeek uses only matching credentials and a fixed endpoint',async()=>{
+  const env={ANTHROPIC_BASE_URL:'https://api.deepseek.com/anthropic/',ANTHROPIC_AUTH_TOKEN:'test-token'};
+  const request=async(url,opts)=>{
+    assert.equal(url,'https://api.deepseek.com/anthropic/v1/messages');
+    assert.equal(opts.headers['x-api-key'],'test-token');
+    assert.equal(opts.redirect,'error');
+    assert.equal(JSON.parse(opts.body).model,'deepseek-flash');
+    return {ok:true,json:async()=>({content:[{type:'thinking',thinking:'private'},{type:'text',text:'你好'}]})};
+  };
+  for (const settings of [env,{DEEPSEEK_API_KEY:'test-token'},
+    {ANTHROPIC_BASE_URL:env.ANTHROPIC_BASE_URL,ANTHROPIC_API_KEY:'test-token'}]) {
+    const answer=responder('deepseek','deepseek-flash',settings,request);
+    assert.equal(await answer('hello',new AbortController().signal),'你好');
+  }
+  for (const base of [undefined,'http://api.deepseek.com/anthropic','https://api.deepseek.com.example.org/anthropic'])
+    assert.throws(()=>responder('deepseek','deepseek-flash',{...env,ANTHROPIC_BASE_URL:base},request));
+  assert.throws(()=>responder('deepseek','deepseek-flash',{...env,ANTHROPIC_API_KEY:'other'},request));
+});

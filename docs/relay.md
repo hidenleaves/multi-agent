@@ -132,3 +132,14 @@ node bin/agents.js A inbox codex
 ```
 
 反向问答可在 A 运行 node bin/respond.js A codex claude openai MODEL confirm 1。无监听器时，ask 只会进入收件箱。delivered 只代表入库。监听器不能唤醒桌面客户端，不能自动修改代码。
+
+### B 使用 Claude Code 终端与 DeepSeek
+
+两个选项任选一个，在 B 的项目根目录启动。无需重启原 Worker 和登记进程。两种模式都直接调用 DeepSeek 官方 Anthropic 兼容 API，不连接正在运行的 Claude Code 会话，不读取项目配置。每个请求独立计费，使用实际账户支持的 DeepSeek 模型名称。
+
+- Claude 用户配置 ~/.claude/settings.json 的 env 中已有官方地址和令牌时，显式选择读取这份配置：
+  `node bin/respond.js B claude codex deepseek-claude deepseek-flash confirm 1`
+- 终端已设置 DEEPSEEK_API_KEY，或同一环境内同时有 ANTHROPIC_BASE_URL 和对应令牌时：
+  `node bin/respond.js B claude codex deepseek deepseek-flash confirm 1`
+
+仅接受 https://api.deepseek.com/anthropic 作为 Claude 兼容地址，令牌为 ANTHROPIC_AUTH_TOKEN 或 ANTHROPIC_API_KEY。不会将不同来源的地址和令牌拼接使用。自定义代理地址不适用。不要粘贴或提交密钥。首次验证可用 confirm 1，确认后可使用 auto 1 自动回答一次。

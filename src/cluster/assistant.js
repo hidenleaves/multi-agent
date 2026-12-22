@@ -1,12 +1,24 @@
 const instructions='Answer this question as plain text, in the language of the question. You have no tools or access to either device. Do not claim to perform actions. Keep your answer under 500 characters.';
+export function deepseekConfig(env) {
+  if (env.DEEPSEEK_API_KEY?.trim()) return {key:env.DEEPSEEK_API_KEY.trim(),source:'DEEPSEEK_API_KEY'};
+  if (!/^https:\/\/api\.deepseek\.com\/anthropic\/?$/.test(env.ANTHROPIC_BASE_URL??''))
+    throw Error('Expected DeepSeek official Anthropic endpoint. No credentials used.');
+  const keys=[env.ANTHROPIC_AUTH_TOKEN,env.ANTHROPIC_API_KEY].filter(x=>x?.trim());
+  if (new Set(keys).size!==1) throw Error('Missing or ambiguous DeepSeek credentials. Set DEEPSEEK_API_KEY locally.');
+  return {key:keys[0].trim(),source:'Claude environment'};
+}
+
 export function responder(provider,model,env=process.env,request=fetch) {
-  if (!['openai','anthropic'].includes(provider) || !model) throw Error('Select openai or anthropic and a model');
+  if (!['openai','anthropic','deepseek'].includes(provider) || !model) throw Error('Select openai, anthropic or deepseek and a model');
+  const ds=provider==='deepseek';
+  if (ds && !/^deepseek-[a-z0-9.-]+$/.test(model)) throw Error('Specify a DeepSeek model');
   const open=provider==='openai';
   const keyName=open?'OPENAI_API_KEY':'ANTHROPIC_API_KEY';
-  const key=env[keyName];
+  const key=ds?deepseekConfig(env).key:env[keyName];
   if (!key) throw Error('Missing '+keyName);
   return async (text,signal)=>{
-    const url=open?'https://api.openai.com/v1/responses':'https://api.anthropic.com/v1/messages';
+    const url=open?'https://api.openai.com/v1/responses':ds?
+      'https://api.deepseek.com/anthropic/v1/messages':'https://api.anthropic.com/v1/messages';
     const headers=open?{authorization:'Bearer '+key}:{'x-api-key':key,'anthropic-version':'2023-06-01'};
     const body=open?{model,instructions,input:text,max_output_tokens:512,store:false,tools:[]}:
       {model,system:instructions,max_tokens:512,messages:[{role:'user',content:text}]};
