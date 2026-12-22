@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import { relay } from './relay-server.mjs';
 export { relay };
 import tls from 'node:tls';
-import { X509Certificate } from 'node:crypto';
+import { X509Certificate, randomUUID } from 'node:crypto';
 import { once } from 'node:events';
 import { setTimeout as sleep } from 'node:timers/promises';
 import WebSocket, { createWebSocketStream } from 'ws';
@@ -78,7 +78,13 @@ export async function session(c,q) {
   const socket = await connect(c,true);
   try {
     const fingerprint = socket.getPeerCertificate().fingerprint256;
-    for await (const {capabilities,receipt} of packets(socket)) {
+    for await (const {hello,capabilities,receipt} of packets(socket)) {
+      if (hello !== undefined) {
+        if (typeof hello !== 'string' || hello.length !== 36 || capabilities !== undefined || receipt !== undefined)
+          throw Error('Invalid hello');
+        if (!send(socket,{hello,version:1,...q.handshake(fingerprint)})) await once(socket,'drain');
+        continue;
+      }
       if (!Array.isArray(capabilities) || capabilities.some(x=>!native.includes(x)))
         throw Error('Invalid capabilities');
       if (!send(socket,q.poll(fingerprint,capabilities,receipt))) await once(socket,'drain');
@@ -91,6 +97,15 @@ export async function client(c) {
   const input = packets(socket);
   return {
     close:()=>socket.destroy(),
+    async hello() {
+      const hello=randomUUID();
+      send(socket,{hello});
+      const {value}=await input.next();
+      if (value?.hello!==hello || value.version!==1 || typeof value.id!=='string' ||
+          typeof value.paused!=='boolean' || typeof value.halted!=='boolean')
+        throw Error('Handshake failed. Check pairing and update the controller.');
+      return {id:value.id,version:value.version,paused:value.paused,halted:value.halted};
+    },
     async poll(capabilities,receipt) {
       send(socket,{capabilities,receipt});
       const {value,done} = await input.next();
@@ -114,6 +129,14 @@ export async function runRelay(action,c) {
       catch (e) { console.error('Controller relay:',e.message); }
       await sleep(2000);
     }
+  }
+  if (action === 'relay-hello') {
+    const link=await client(c);
+    try {
+      const result=await link.hello();
+      console.log(JSON.stringify({...result,connected:true,localPause:fs.existsSync(c.pauseFile)}));
+    } finally { link.close(); }
+    return;
   }
   const registry = providers(c);
   let link;

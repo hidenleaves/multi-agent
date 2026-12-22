@@ -138,7 +138,7 @@ export async function main([action,path,id,value]) {
     return;
   }
   const config = JSON.parse(fs.readFileSync(path,'utf8').replace(/^\uFEFF/,''));
-  if (['relay','relay-serve','relay-worker'].includes(action)) {
+  if (['relay','relay-serve','relay-worker','relay-hello'].includes(action)) {
     const {runRelay} = await import('./relay.js');
     return runRelay(action,{...config,relay:config.relay ?? id,relayCA:config.relayCA ?? 'relay.crt'});
   }

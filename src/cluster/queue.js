@@ -142,6 +142,12 @@ export class Queue {
       .get(fingerprint,job,token,now);
   }
 
+  handshake(fingerprint) {
+    const node=this.db.prepare('SELECT id,paused FROM nodes WHERE fingerprint=?').get(fingerprint);
+    if (!node) throw Error('Denied');
+    return {id:node.id,paused:!!node.paused,halted:!!this.halted()};
+  }
+
   poll(fingerprint, capabilities, receipt, now=Date.now()) {
     return this.change(null,null, () => {
       const node = this.db.prepare('SELECT * FROM nodes WHERE fingerprint=?').get(fingerprint);

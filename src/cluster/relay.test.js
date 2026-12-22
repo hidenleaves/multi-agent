@@ -28,10 +28,19 @@ test('WSS relay preserves paired identity, native hash and receipt', {timeout:12
   serving.catch(()=>{});
   const link=await client(cfg);
   try {
+    const paired={id:'B',version:1,paused:false,halted:false};
+    assert.deepEqual(await link.hello(),paired);
+    q.admin('pause','B');
+    assert.deepEqual(await link.hello(),{...paired,paused:true});
+    assert.equal(q.status().jobs[0].state,'queued');
+    assert.equal(q.devices()[0].online,false);
+    q.admin('resume','B');
     const job=await link.poll(['sha256']);
     assert.equal(job.tool,'sha256');
     const result=await execute(cfg,job);
     assert.equal((await link.poll([],result)).accepted,true);
+    q.admin('revoke','B');
+    await assert.rejects(link.hello());
     assert.match(JSON.stringify(q.status().jobs),new RegExp(createHash('sha256').update('hello').digest('hex')));
   } finally { link.close(); await serving.catch(e=>console.log(e.message)); }
 });

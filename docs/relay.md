@@ -53,3 +53,14 @@ sudo cat /etc/multi-agent-relay/relay.crt > ~/relay.crt
 ```
 
 脚本使用系统 /usr/bin/node（至少 18，需要安全更新支持），生成 90 天服务器证书，使用 systemd 动态用户与 LoadCredential，监听指定内网地址的 TCP 9443。重复部署保留服务器密钥。--check 只检查证书和包内容。按需在安全组及主机防火墙允许双方出口 IP。将 relay.crt 传给双方并核对哈希。客户端使用公网 IPv4 作为 WSS 主机名，无需网站反向代理。暂停服务用 sudo systemctl disable --now multi-agent-relay。脚本不会修改 SSH、网站或防火墙。
+
+## B 端独立握手（Windows，Node.js 24）
+
+先更新并重启 A 的 relay-serve。中继不需要更新。B 使用原有 LAN 配对目录和 relay.crt。每个设备只允许一个连接，先 Ctrl+C 停止旧 Worker，在项目根目录执行以下命令，替换示例地址。
+
+```powershell
+node bin/relay-b.js hello wss://203.0.113.1:9443/pair
+node bin/relay-b.js worker wss://203.0.113.1:9443/pair
+```
+
+第一条命令只验证往返消息和设备身份，不更新在线时间、不领取任务。connected 为 true 表示握手成功。paused 表示主控暂停该设备，halted 表示全局停止，localPause 表示 B 本机存在 PAUSE 文件。确认状态后再运行第二条命令启动持续轮询。旧版 Worker 仍可正常连接新版主控。
