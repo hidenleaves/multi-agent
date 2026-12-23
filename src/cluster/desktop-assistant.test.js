@@ -59,3 +59,19 @@ test('disable cancels generation and failure suspends the grant without retries'
   assert.equal(second.status().remaining,9);
   assert.deepEqual(replies(),[]);
 });
+
+test('dedicated Claude keeps primary identity and rejects duplicate registrations',async t=>{
+  const {attachClaude}=await import('./desktop-assistant.js');
+  const {link}=setup(t);
+  let wakes=0;
+  link.syncDirectory=()=>wakes++;
+  const attach=()=>attachClaude(link,'sender',async()=> 'ok',()=>{});
+  const agent=attach();
+  try {
+    assert.equal(agent.status().dedicated,true);
+    assert.deepEqual(link.box.directory.local().map(a=>a.id),['claude','desk']);
+    assert.throws(attach);
+  } finally {await agent.stop();}
+  assert.equal(wakes,2);
+  assert.deepEqual(link.box.directory.local().map(a=>a.id),['desk']);
+});

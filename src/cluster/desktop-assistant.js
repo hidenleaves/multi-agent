@@ -69,3 +69,38 @@ export function autoReply(link,peer,generate,notify,limit=10,onQueued=()=>{}){
     stop(){controller.abort();return running;}
   };
 }
+
+// Additional address on the existing encrypted link. Never replace another registration.
+export function attachClaude(link,peer,generate,notify){
+  const name='claude';
+  if(link.name===name)throw Error('本端已使用 Claude 身份，请使用自动回复');
+  if(!link.status().dir.peer.some(a=>a.id===peer&&a.capabilities.includes('chat')))
+    throw Error('对端未登记聊天能力');
+  const lease=link.box.directory.register(name,['chat']);
+  link.syncDirectory?.();
+  let runner;
+  try{
+    runner=autoReply({name,box:link.box,status:()=>link.status()},peer,generate,notify);
+  }catch(e){lease.stop();throw e;}
+  let stopped=false;
+  const timer=setInterval(()=>{
+    try{
+      if(lease.beat())return;
+    }catch{ /* Withdraw on heartbeat failure. */ }
+    void stop();
+    notify();
+  },3000);
+  function stop(){
+    if(stopped)return runner.stop();
+    stopped=true;
+    clearInterval(timer);
+    lease.stop();
+    link.syncDirectory?.();
+    return runner.stop();
+  }
+  return {
+    check:()=>stopped?undefined:runner.check(),
+    status:()=>({...runner.status(),dedicated:true,expired:stopped}),
+    stop
+  };
+}

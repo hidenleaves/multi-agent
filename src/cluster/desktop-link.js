@@ -147,6 +147,7 @@ export function openDesktopLink(c,name,onChange=()=>{},onDisconnect=()=>{}){
     return {role,dir,local:false,paused,transport:'WSS',realtime,phase:dir.fresh?'中继已同步':phase};
   }
   return {role,name,box,status,
+    syncDirectory(){wake?.();onChange();},
     send(to,text,reply,ask=false){
       const s=status();
       if(s.paused||!s.dir.fresh)throw Error('对端未同步或已暂停');

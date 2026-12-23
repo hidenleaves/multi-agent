@@ -4,7 +4,7 @@ import {pairCode,issuerFile} from '../src/cluster/pair-code.js';
 import {join,resolve,basename} from 'node:path';
 import {Mailbox} from '../src/cluster/mailbox.js';
 import {openDesktopLink,pairedConfig,watchOutbox} from '../src/cluster/desktop-link.js';
-import {autoReply,claudeReply,findClaude} from '../src/cluster/desktop-assistant.js';
+import {attachClaude,autoReply,claudeReply,findClaude} from '../src/cluster/desktop-assistant.js';
 
 const origin='paper://desk';
 protocol.registerSchemesAsPrivileged([{scheme:'paper',privileges:{standard:true,secure:true,supportFetchAPI:true}}]);
@@ -177,22 +177,23 @@ function start(){
     const {box,role,name}=e;
     try{
       if(req.method==='POST'){
-        const {from,to,text,reply,ask,auto}=await req.json();
+        const {from,to,text,reply,ask,auto,dedicated}=await req.json();
         if(switching||paired&&e!==paired||!paired&&!endpoints.includes(e))throw Error('正在切换连接');
         if(paired){
           if(auto!==undefined){
             if(auto===false){await stopAssistant();return Response.json({ok:true});}
             if(auto!==true||assistant||confirming||!claude||!e.status().dir.peer.some(a=>a.id===to))
               throw Error('请检查 Claude CLI 和对端连接');
+            const separate=dedicated===true;
             confirming=true;
             const epoch=grantEpoch;
             try{
               const answer=await dialog.showMessageBox(window,{type:'question',
-                message:'允许 '+to+' 向本机 '+name+' 发起 AI 提问？',
+                message:'允许 '+to+' 向本机 '+(separate?'独立 Claude':name)+' 发起 AI 提问？',
                 detail:'仅处理开启后的新提问，最多 10 次。问题将交给本机 Claude CLI 配置的模型，可能产生费用。禁用工具，不附带聊天历史。断开连接或退出后关闭。\n'+claude,
                 buttons:['取消','开启自动回复'],defaultId:0,cancelId:0});
               if(answer.response===1&&epoch===grantEpoch&&paired===e&&!switching&&!quitting&&e.status().dir.peer.some(a=>a.id===to)){
-                assistant=autoReply(e,to,claudeReply(claude),refresh);
+                assistant=(separate?attachClaude:autoReply)(e,to,claudeReply(claude),refresh);
                 refresh();
               }
               return Response.json({ok:true});
