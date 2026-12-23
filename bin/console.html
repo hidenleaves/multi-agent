@@ -65,8 +65,101 @@ button:disabled{opacity:.45;cursor:default}
 #connectPanel label{margin:9px 0 4px}
 #auto,#ask{font-size:14px;white-space:nowrap;color:var(--a);font-weight:600}
 #ask:disabled,#auto:disabled{opacity:.55}
+/* PaperDesk layouts */
+#layout{font-size:13px;font-weight:600;border-radius:8px;cursor:pointer;max-width:145px}
+#chat>.row,#events>.row{flex-wrap:wrap;gap:10px}
+#claudeLink{font-size:14px;color:var(--a);white-space:nowrap;font-weight:600}
+#title{min-width:0;overflow-wrap:anywhere}
+#feed,#list,#routes{scrollbar-gutter:stable}
+body[data-layout]{--bg:#eff3f6;--ink:#172c3b;--a:#166858;--dim:#576d77;--panel:#fff;--soft:#dbf2ea;--line:#dce5e9;--r:14px;font-size:15px}
+body[data-layout] main{padding:12px 22px 22px;gap:16px;height:max(740px,100dvh)}
+body[data-layout] header{border:0;gap:14px}
+body[data-layout] .brand{font:700 23px 'Segoe UI';letter-spacing:-1px}
+body[data-layout] .symbol{font-size:29px}
+body[data-layout] .block{background:var(--panel);border:1px solid var(--line);padding:18px;gap:14px;border-radius:var(--r);box-shadow:0 3px 9px #122c4304}
+body[data-layout] h2{font:650 18px/1.45 'Segoe UI','Microsoft YaHei',sans-serif}
+body[data-layout] .person{border:0!important;margin-bottom:4px;border-radius:9px}
+body[data-layout] .person:not(.old):after{color:#299c76}
+body[data-layout] :is(input,select){border-radius:8px}
+body[data-layout] header nav{gap:20px}
+body[data-layout] nav button{padding:6px 10px;font-size:14px}
+body[data-layout] nav .on{box-shadow:none;border-radius:7px;background:var(--soft)}
+body[data-layout] .msg{border:0;padding:0;margin:12px 0 22px;display:flex}
+body[data-layout] .msg>div{max-width:88%}
+body[data-layout] .msg p{background:var(--bg);padding:11px 15px;border-radius:3px 14px 14px 14px;margin:5px 0;color:var(--ink)}
+body[data-layout] .msg.out{justify-content:flex-end;text-align:right}
+body[data-layout] .msg.out p{background:var(--soft);border-radius:14px 3px 14px 14px;text-align:left}
+body[data-layout] .msg small{font-size:12px}
+body[data-layout] form{border:1px solid var(--line);background:var(--bg);padding:11px;border-radius:12px;gap:12px}
+body[data-layout] form:focus-within{border-color:var(--a)}
+body[data-layout] .send{border-radius:9px;padding:10px 15px;color:white}
+body[data-layout] .row.filters{gap:10px}
+body[data-layout] #events .log{flex-wrap:wrap;gap:4px 14px;font-size:13px}
+body[data-layout] .log strong{font-size:13px;min-width:0}
+body[data-layout] .log time{font-size:12px}
+body[data-layout] .branch button{border-radius:9px}
+body[data-layout] .branch .selected{color:white}
+body[data-layout] #hero{display:none}
+body[data-layout] .chart{margin:0!important;min-height:110px}
+body[data-layout] .branch:after{left:46%;width:8%}
+body[data-layout] .branch{gap:6px}
+body[data-layout] #people{overflow:auto}
+body[data-layout] #chat>.row{border-bottom:1px solid var(--line);padding-bottom:12px}
+body[data-layout] #search{width:105px;font-size:13px}
+body[data-layout] #chat>.row button{font-size:13px}
+body[data-layout] #feed{padding:0 6px}
+body[data-layout] main:not(.detail){grid-template:"h h h" 56px "p c m" minmax(240px, .82fr) "p c e" 1.18fr / minmax(218px,20fr) minmax(420px,51fr) minmax(294px,29fr)}
+body[data-layout="2"]{--bg:#f4f3fb;--a:#5c49ad;--soft:#ebe6ff;--line:#e2def1;--ink:#282541;--dim:#696581;--r:19px}
+body[data-layout="2"] main:not(.detail){grid-template:"h h" 56px "p p" 86px "c m" minmax(235px,1fr) "c e" 1.1fr / 1.9fr 1fr}
+body[data-layout="2"] main:not(.detail) #people{flex-direction:row;align-items:center;padding:12px 20px}
+body[data-layout="2"] main:not(.detail) #routes{display:flex;gap:10px}
+body[data-layout="2"] main:not(.detail) .person{margin:0;width:auto;flex:1;white-space:nowrap}
+body[data-layout="2"] main:not(.detail) #mode{display:none}
+body[data-layout="2"] main:not(.detail) #identity{max-width:135px}
+body[data-layout="3"]{--bg:#eaf1f6;--ink:#152f48;--a:#145cc4;--line:#d7e2ee;--soft:#deebff;--dim:#536985;--r:10px}
+body[data-layout="3"] main:not(.detail){grid-template:"h h h" 56px "m m c" 1.15fr "p e c" 1fr / minmax(216px,21fr) 33fr 46fr}
+body[data-layout="3"] #map{background:radial-gradient(#416180 1px,transparent 1px) 0 0/20px 20px,#102c49;color:#fff;--dim:#bfdaef;--line:#456885;--panel:#1b4067;--a:#2370dc}
+body[data-layout="3"] .branch{overflow:auto;max-height:100%}
+body[data-layout="3"] .branch button{padding:9px 22px;font-size:17px}
+body[data-layout="3"] .branch:after{left:40%;width:20%;border-color:#7ed4ee}
+body[data-layout="4"]{--bg:#10161e;--panel:#19222f;--line:#303e50;--a:#76e1ce;--dim:#a2b2c7;--soft:#233f46;--ink:#edf4fc;--r:8px;color-scheme:dark}
+body[data-layout="4"] main:not(.detail){grid-template:"h h h" 56px "p e c" 1.18fr "m e c" 1fr / minmax(276px,25fr) 32fr 43fr}
+body[data-layout="4"] :is(.send,.branch .selected){color:#10232b}
+body[data-layout="4"] #events .log{border-left:2px solid #406d73;padding:14px 12px;gap:6px 16px;margin-bottom:5px}
+body[data-layout="4"] .log span{width:100%}
+body[data-layout="4"] #events{background:#141d29}
+body[data-layout="5"]{--bg:#f6f1e7;--panel:#fffcf5;--line:#dfd4bf;--a:#a63825;--ink:#332519;--dim:#796452;--soft:#f8dfd2;--r:3px}
+body[data-layout="5"] main:not(.detail){grid-template:"h h h" 56px "t t t" 116px "c p m" minmax(240px,1fr) "c e e" .94fr / 47fr 23fr 30fr}
+body[data-layout="5"] main:not(.detail) #hero{display:block;border-block:2px solid var(--ink);background:repeating-radial-gradient(ellipse at 70% 140%,transparent 0 16px,#ac563a33 17px 18px,transparent 19px 25px) right/57% 100% no-repeat}
+body[data-layout="5"] #hero:after{font-size:104px;background:var(--bg);padding:0 12px}
+body[data-layout="5"] .heroText h1{font:700 34px Georgia,SimSun;margin:5px 0}
+body[data-layout="5"] .brand{font:italic bold 27px Georgia}
+body[data-layout="5"] .msg p{border-radius:3px}
+@media(max-width:1200px){
+body[data-layout] main{padding:10px;gap:10px}
+body[data-layout] .block{padding:12px;gap:9px}
+body[data-layout] header,body[data-layout] header nav{gap:6px}
+body[data-layout] nav button{padding:5px}
+body[data-layout] .brand{font-size:20px}
+body[data-layout] #events>.row{gap:6px}
+body[data-layout] .row.filters{gap:6px}
+body[data-layout] .branch button{font-size:14px;padding:6px}
+}
+@media(max-width:960px){
+body[data-layout] main,body[data-layout] main.detail{height:auto;padding:12px}
+body[data-layout] main:not(.detail) #hero{display:none}
+body[data-layout] main:not(.detail) #people{display:flex;flex-direction:column;align-items:stretch;max-height:300px}
+body[data-layout] main:not(.detail) #routes{display:block}
+body[data-layout] main:not(.detail) #routes .person{width:100%}
+body[data-layout] .brand{font-size:18px}
+body[data-layout] #layout{max-width:124px}
+body[data-layout] #chat{height:610px}
+body[data-layout] .send{padding:8px}
+body[data-layout] #settings{font-size:13px}
+body[data-layout] nav button{font-size:13px}
+}
 </style>
-<main><header><span class="symbol">✳</span><div class="brand">Multi-Agent</div><div class="fill"></div><nav><button onclick="go(0)">总览</button><button onclick="go(1)">设备拓扑</button><button onclick="go(2)">协作会话</button><button onclick="go(3)">事件日志</button></nav><div class="fill"></div><button id="settings" hidden>连接设置</button><mark id="badge">连接中</mark><button id="refresh" title="刷新">↻</button></header>
+<main><header><span class="symbol">✳</span><div class="brand">Multi-Agent</div><div class="fill"></div><nav><button onclick="go(0)">总览</button><button onclick="go(1)">设备拓扑</button><button onclick="go(2)">协作会话</button><button onclick="go(3)">事件日志</button></nav><div class="fill"></div><select id="layout" title="切换布局" aria-label="切换布局"><option value="0">原版</option><option value="1">01 会话中心</option><option value="2">02 宽屏协作</option><option value="3">03 设备拓扑</option><option value="4">04 事件监控</option><option value="5">05 纸上日报</option></select><button id="settings" hidden>连接设置</button><mark id="badge">连接中</mark><button id="refresh" title="刷新">↻</button></header>
 <div id="hero"><div class="heroText"><div class="micro"><span id="date"></span>　/　ENGINEERING DESK</div><h1>协作日报</h1><p id="counts"></p></div></div>
 <section class="block" id="people"><h2>协作成员</h2><select id="identity" aria-label="本端身份"></select><div id="routes"></div><small id="mode"></small></section>
 <section class="block" id="map"><div class="row"><h2>设备拓扑</h2><div class="fill"></div><button onclick="zoom=Math.max(.8,zoom-.1);draw()">−</button><button onclick="zoom=1;draw()">复位</button><button onclick="zoom=Math.min(1.08,zoom+.1);draw()">＋</button><button onclick="go(view===1?0:1)">↗</button></div><div class="chart"></div><div id="status"></div></section>
@@ -213,7 +306,7 @@ function draw(){
  chart.classList.toggle('stale',!dir.fresh||paused);
  chart.style.transform='scale('+zoom+')';
  function branch(r,agents,selected){
-   const visible=view===1?agents:agents.filter(a=>a.id===selected);
+   const visible=view===1||document.body.dataset.layout==='3'?agents:agents.filter(a=>a.id===selected);
    return '<div class="branch"><b>端点 '+r+'</b><span>'+agents.length+' 已登记</span>'+
     visible.map(a=>'<button data-role="'+r+'" data-agent="'+esc(a.id)+'" class="'+(a.id===selected?'selected':'')+'">'+esc(label(a.id))+'</button>').join('')+'</div>';
  }
@@ -301,6 +394,21 @@ go(0);if(location.protocol==='paper:'){
    configure(active?'disconnect':'connect')
  };
 }
+function applyLayout(value){
+ const choice=/^[0-5]$/.test(value)?value:'1';
+ $('layout').value=choice;
+ if(choice==='0')delete document.body.dataset.layout;
+ else document.body.dataset.layout=choice;
+}
+let savedLayout;
+try{savedLayout=localStorage.getItem('paperdesk.layout')}catch{}
+applyLayout(savedLayout||'1');
+$('layout').onchange=()=>{
+ applyLayout($('layout').value);
+ try{localStorage.setItem('paperdesk.layout',$('layout').value)}catch{}
+ go(0);render();
+ $('feed').scrollTop=$('feed').scrollHeight;
+};
 window.paperDesk?.onChange(load);
 load();setInterval(load,window.paperDesk?10000:2000);
 </script></html>
