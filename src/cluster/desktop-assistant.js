@@ -29,13 +29,14 @@ export function claudeReply(executable){
 }
 
 // A grant is scoped to one live link, one sender and new questions only.
-export function autoReply(link,peer,generate,notify){
+export function autoReply(link,peer,generate,notify,limit=10,onQueued=()=>{}){
+  if(!Number.isInteger(limit)||limit<1||limit>10)throw Error('Expected 1 to 10 calls');
   const {box,name}=link;
   const marker=box.db.prepare('SELECT coalesce(max(rowid),0) AS id FROM messages').get().id;
   const agent=new Assistant(box,name,peer,marker);
   const controller=new AbortController();
   const {signal}=controller;
-  let running,remaining=10,error=false;
+  let running,remaining=limit,error=false;
   function blocked(){
     const {paused,dir}=link.status();
     return paused||!dir.fresh||!dir.peer.some(a=>a.id===peer);
@@ -50,6 +51,7 @@ export function autoReply(link,peer,generate,notify){
         return generate(text,s);
       },signal,blocked);
       if(result!=='queued')return;
+      onQueued(item.id);
       notify();
     }
   }

@@ -183,3 +183,23 @@ claude mcp get multi-agent-inbox
 B 在项目目录的独立终端运行 `node bin/watch.js B workbuddy codex`，保持窗口运行，Ctrl+C 退出。A 可运行 `node bin/watch.js A codex workbuddy`。沿用现有配对和 Worker。无需新增计划任务。监听本地 SQLite 文件变更并每 15 秒补查；文件监听不可用时输出 fallback 并继续补查。终端仅输出登记状态变化、普通待回复消息 ID 和时间（delivered 为 Unix 毫秒），并在交互终端尝试响铃。不会调用模型、唤醒 WorkBuddy 或发送回复。
 
 提醒与 MCP relay_new 分开去重。首次启动会报告仍未回复的历史消息，即使 WorkBuddy 已经提醒过。同一通道领取后不重复提醒，崩溃时可用 relay_inbox 补查。PAUSE 文件暂停领取。WorkBuddy 的小时任务仍独立运行，若仅需终端提醒，可在确认终端正常后暂停小时任务以减少积分消耗。
+
+## 命令行 Claude 实时问答
+
+保留 B 的 relay-worker 和 A 的主控、codex 登记。B 在独立终端运行以下命令，授权来自配对设备 codex 的一条新提问。已有同名 claude 登记时先停止该登记，其他身份可以并存。不要同时开启处理同一身份的其他自动回复器。
+
+```powershell
+node bin/claude-live.js B codex --allow-questions 1
+```
+
+A 确认目录出现 claude 后发送：
+
+```powershell
+node bin/agents.js A list
+node bin/agents.js A ask codex claude "只回复测试编号 LIVE-123"
+node bin/agents.js A inbox codex
+```
+
+监听器自动登记 claude，文件变化触发检查并每 2 秒补查。只处理启动后收到的指定来源 ask，普通消息和历史不触发。授权上限为 1 到 10 次，调用可能计费。只信任已配对设备，名称由对端声明。使用本机 Claude CLI 的模型配置，Windows 需要 claude.exe 和支持 --safe-mode 的版本。每题启动独立无工具进程，不访问原聊天历史，不接管当前窗口。生成限时 60 秒。达到次数上限后等待送达回执最多 30 秒；超时消息保留在本地队列，同一身份重新上线可补发。暂停、目录失效、错误或 Ctrl+C 会结束监听，已发出的模型请求无法撤回。A 也可交换角色使用。
+
+本机真实模型验证命令为 node --test scripts/claude-live-wss.js，使用临时证书和回环中继，调用一次已配置的 Claude CLI，可能计费，不包含在 npm test 中。

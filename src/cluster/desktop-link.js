@@ -25,9 +25,9 @@ export function pairedConfig(file,relay){
 }
 
 // MCP runs in another process. Ignore lease and peer-directory writes.
-export function watchOutbox(box,file,notify){
-  const latest=box.db.prepare("SELECT max(rowid) AS id FROM messages WHERE scope IN (?,?) AND direction='out'");
-  const tail=()=>latest.get(box.scope,box.direct.store.scope).id;
+export function watchOutbox(box,file,notify,direction='out'){
+  const latest=box.db.prepare("SELECT max(rowid) AS id FROM messages WHERE scope IN (?,?) AND direction=?");
+  const tail=()=>latest.get(box.scope,box.direct.store.scope,direction).id;
   let seen=tail(),watcher,timer,closed=false;
   try{
     watcher=watch(dirname(file),(_,changed)=>{
