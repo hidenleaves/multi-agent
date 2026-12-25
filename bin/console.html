@@ -148,6 +148,12 @@ body[data-layout] .branch button{font-size:14px;padding:6px}
 @media(max-width:960px){
 body[data-layout] main,body[data-layout] main.detail{height:auto;padding:12px}
 body[data-layout] main:not(.detail) #hero{display:none}
+body[data-layout="5"] main:not(.detail) #hero{display:block;height:104px;background:none}
+body[data-layout="5"] #hero:after{font-size:58px;right:0;padding:0;top:18px}
+body[data-layout="5"] .heroText{padding-right:72px}
+body[data-layout="5"] .heroText h1{font-size:26px}
+body[data-layout="5"] .micro{font-size:11px;letter-spacing:0}
+body[data-layout="5"] #counts{font-size:12px}
 body[data-layout] main:not(.detail) #people{display:flex;flex-direction:column;align-items:stretch;max-height:300px}
 body[data-layout] main:not(.detail) #routes{display:block}
 body[data-layout] main:not(.detail) #routes .person{width:100%}
@@ -395,14 +401,14 @@ go(0);if(location.protocol==='paper:'){
  };
 }
 function applyLayout(value){
- const choice=/^[0-5]$/.test(value)?value:'1';
+ const choice=/^[0-5]$/.test(value)?value:'5';
  $('layout').value=choice;
  if(choice==='0')delete document.body.dataset.layout;
  else document.body.dataset.layout=choice;
 }
 let savedLayout;
 try{savedLayout=localStorage.getItem('paperdesk.layout')}catch{}
-applyLayout(savedLayout||'1');
+applyLayout(savedLayout);
 $('layout').onchange=()=>{
  applyLayout($('layout').value);
  try{localStorage.setItem('paperdesk.layout',$('layout').value)}catch{}
