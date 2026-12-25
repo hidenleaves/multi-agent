@@ -148,11 +148,11 @@ export function openDesktopLink(c,name,onChange=()=>{},onDisconnect=()=>{}){
   }
   return {role,name,box,status,
     syncDirectory(){wake?.();onChange();},
-    send(to,text,reply,ask=false){
+    send(to,text,reply,ask=false,from=name){
       const s=status();
       if(s.paused||!s.dir.fresh)throw Error('对端未同步或已暂停');
       if(ask&&reply)throw Error('AI 提问不能引用其他消息');
-      const id=ask?box.direct.ask(name,to,text):box.direct.send(name,to,text,reply||null);
+      const id=ask?box.direct.ask(from,to,text):box.direct.send(from,to,text,reply||null);
       wake?.();
       return id;
     },

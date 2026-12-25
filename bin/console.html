@@ -164,15 +164,45 @@ body[data-layout] .send{padding:8px}
 body[data-layout] #settings{font-size:13px}
 body[data-layout] nav button{font-size:13px}
 }
+
+#manageAgents{border:1px solid var(--line);color:var(--a);padding:4px 8px;border-radius:5px;font-size:13px;white-space:nowrap}
+#agentPanel{background:var(--panel);color:var(--ink);width:min(445px,94vw);border:1px solid var(--line);border-radius:var(--r);padding:24px}
+#agentPanel::backdrop{background:#15202a66}
+#agentPanel form{display:grid;margin:18px 0;padding:16px;gap:12px}
+#agentPanel fieldset{border:0;display:flex;gap:10px;flex-wrap:wrap;padding:0;margin:0}
+#agentPanel input[type=checkbox]{width:auto;accent-color:var(--a)}
+#agentPanel input[type=text]{width:100%;margin-top:6px}
+#agentPanel label{font-size:14px}
+#agentPanel .row{justify-content:space-between;overflow-wrap:anywhere}
+#manualList .row{border-top:1px solid var(--line);padding:10px 0}
+#manualList button,#agentError{color:var(--a)}
+#people>.row{gap:6px;flex-wrap:wrap}
 </style>
 <main><header><span class="symbol">✳</span><div class="brand">Multi-Agent</div><div class="fill"></div><nav><button onclick="go(0)">总览</button><button onclick="go(1)">设备拓扑</button><button onclick="go(2)">协作会话</button><button onclick="go(3)">事件日志</button></nav><div class="fill"></div><select id="layout" title="切换布局" aria-label="切换布局"><option value="0">原版</option><option value="1">01 会话中心</option><option value="2">02 宽屏协作</option><option value="3">03 设备拓扑</option><option value="4">04 事件监控</option><option value="5">05 纸上日报</option></select><button id="settings" hidden>连接设置</button><mark id="badge">连接中</mark><button id="refresh" title="刷新">↻</button></header>
 <div id="hero"><div class="heroText"><div class="micro"><span id="date"></span>　/　ENGINEERING DESK</div><h1>协作日报</h1><p id="counts"></p></div></div>
-<section class="block" id="people"><h2>协作成员</h2><select id="identity" aria-label="本端身份"></select><div id="routes"></div><small id="mode"></small></section>
+<section class="block" id="people"><div class="row"><h2>协作成员</h2><div class="fill"></div><button id="manageAgents" hidden>＋ 添加 Agent</button></div><select id="identity" aria-label="本端身份"></select><div id="routes"></div><small id="mode"></small></section>
 <section class="block" id="map"><div class="row"><h2>设备拓扑</h2><div class="fill"></div><button onclick="zoom=Math.max(.8,zoom-.1);draw()">−</button><button onclick="zoom=1;draw()">复位</button><button onclick="zoom=Math.min(1.08,zoom+.1);draw()">＋</button><button onclick="go(view===1?0:1)">↗</button></div><div class="chart"></div><div id="status"></div></section>
 <section class="block" id="chat"><div class="row"><h2 id="title">协作会话</h2><div class="fill"></div><button type="button" id="claudeLink" hidden>接入 Claude</button><button type="button" id="auto" hidden>自动回复</button><input id="search" placeholder="搜索消息" aria-label="搜索消息"><button onclick="go(view===2?0:2)">↗</button></div>
 <div id="feed"></div><div id="err" role="alert"></div><button id="quote"></button>
 <form><textarea aria-label="消息" rows="2" maxlength="800" placeholder="输入消息，Enter 发送"></textarea><button id="ask" type="button" hidden disabled>AI 提问</button><button id="send" class="send" disabled>发送 ↗</button></form><small id="help"></small></section>
 <section class="block" id="events"><div class="row"><h2>事件日志</h2><div class="fill"></div><div class="row filters"><button onclick="filter=0;logs()">全部</button><button onclick="filter=1;logs()">连接</button><button onclick="filter=2;logs()">消息</button></div><button onclick="go(view===3?0:3)">↗</button></div><div id="list"></div></section></main>
+<dialog id="agentPanel" aria-labelledby="agentHeading">
+<div class="row"><h2 id="agentHeading">添加本端 Agent</h2><button id="closeAgents" aria-label="关闭">关闭 ×</button></div>
+<small id="agentLocation"></small>
+<form id="agentForm">
+<label>Agent ID<input type="text" id="newAgent" maxlength="32" required pattern="[a-z][a-z0-9_\-]{0,31}" placeholder="例如 reviewer" autocomplete="off"></label>
+<small>以小写字母开头，可含数字、下划线和连字符。</small>
+<fieldset><legend>声明能力</legend>
+<label><input type="checkbox" value="chat" checked disabled>对话</label>
+<label><input type="checkbox" value="code">开发</label>
+<label><input type="checkbox" value="review">审查</label>
+<label><input type="checkbox" value="test">测试</label>
+<label><input type="checkbox" value="docs">文档</label>
+</fieldset>
+<small>仅登记可收发消息的身份，不启动模型或授予执行权限。请勿复用他人的 ID。</small>
+<button class="send" id="addAgent">添加并切换</button></form>
+<div id="agentError" role="alert"></div><b>手动添加的成员</b><div id="manualList"></div>
+</dialog>
 <dialog id="connectPanel" aria-labelledby="connectTitle">
 <div class="micro">PAPERDESK　/　WSS</div>
 <div class="row"><h2 id="connectTitle">设备连接</h2><div class="fill"></div><button id="dismiss" aria-label="关闭设置">关闭 ×</button></div>
@@ -216,11 +246,12 @@ function render(){
  if(!state||state.role!==role)return;
  const {dir,local,messages,paused}=state;
  const mine=m=>m.direction==='out'?m.from:m.to,other=m=>m.direction==='out'?m.to:m.from;
- const self=state.identity?[state.identity]:unique([...ids(dir.local),...messages.map(mine)]);
+ $('manageAgents').hidden=!Array.isArray(state.agents);
+ const self=state.identity?[state.identity,...(state.agents||[]).filter(a=>a.active).map(a=>a.id)]:unique([...ids(dir.local),...messages.map(mine)]);
  me ||= self[0]||'';
  const peers=unique([...ids(dir.peer),...messages.filter(m=>mine(m)===me).map(other),...(peer?[peer]:[])]);
  peer ||= peers[0]||'';
- const opts=(local?['A/codex','B/workbuddy']:unique([...self,me].filter(Boolean)).map(x=>role+'/'+x)).map(x=>'<option value="'+esc(x)+'">'+x[0]+' / '+esc(label(x.slice(2)))+'</option>').join('');
+ const opts=(local?unique(['A/codex','B/workbuddy',...self.map(id=>role+'/'+id)]):unique([...self,me].filter(Boolean)).map(x=>role+'/'+x)).map(x=>'<option value="'+esc(x)+'">'+x[0]+' / '+esc(label(x.slice(2)))+'</option>').join('');
  if($('identity').innerHTML!==opts)$('identity').innerHTML=opts;
  $('identity').value=role+'/'+me;
 
@@ -242,10 +273,11 @@ function render(){
  $('help').textContent=paused?'已暂停发送':!ids(dir.local).includes(me)||!ids(dir.peer).includes(peer)?'双方登记有效后可发送':'普通消息不会调用模型。送达仅表示对端已入库。';
  $('send').disabled=busy||paused||!ids(dir.local).includes(me)||!ids(dir.peer).includes(peer);
  const auto=state.auto;
- $('claudeLink').hidden=!state.transport||me==='claude'||!!auto;
+ $('claudeLink').hidden=!state.transport||me!==state.identity||me==='claude'||!!auto;
  $('claudeLink').disabled=!state.canAuto||$('send').disabled||ids(dir.local).includes('claude');
  $('claudeLink').title=ids(dir.local).includes('claude')?'已有独立 Claude 登记':'保留本端身份，另行登记 Claude 供所选对端提问';
- $('auto').hidden=$('ask').hidden=!state.transport;
+ $('ask').hidden=!state.transport;
+ $('auto').hidden=!state.transport||(!auto&&me!==state.identity);
  $('ask').disabled=$('send').disabled;
  $('auto').disabled=!auto&&(!state.canAuto||$('send').disabled);
  $('auto').textContent=auto?(auto.dedicated?'断开 Claude':'关闭自动回复'):state.canAuto?'开启自动回复':'未找到 Claude CLI';
@@ -268,6 +300,34 @@ async function load(){
  if($('connectPanel').open)$('connPhase').textContent=$('badge').textContent;
  }catch(e){state=null;$('status').textContent='连接中断 · 显示上次数据';$('send').disabled=true;$('badge').textContent='控制台连接中断'}
 }
+function showManaged(){
+ $('manualList').innerHTML=state.agents.map(a=>'<div class="row"><div>'+esc(a.id)+'<br><small>'+esc(a.active?a.capabilities.join(' / '):'暂未登记，检查同名进程')+'</small></div><button data-remove="'+esc(a.id)+'">移除</button></div>').join('')||'<small>暂无手动添加的成员</small>';
+}
+$('manageAgents').onclick=()=>{
+ if(busy||!state?.agents)return;
+ $('agentLocation').textContent='端点 '+role+(state.local?' · 本机联调':' · 配对设备可见');
+ $('agentError').textContent='';$('agentForm').reset();showManaged();$('agentPanel').showModal();$('newAgent').focus();
+};
+$('closeAgents').onclick=()=>$('agentPanel').close();
+$('agentForm').onsubmit=async event=>{
+ event.preventDefault();
+ const id=$('newAgent').value.trim(),caps=[...$('agentForm').querySelectorAll(':checked')].map(x=>x.value);
+ $('addAgent').disabled=true;
+ try{
+  await api(role,{manage:'add',id,caps});
+  change(role,id,peer);$('agentPanel').close();await load();
+ }catch(e){$('agentError').textContent=e.message;}
+ finally{$('addAgent').disabled=false;}
+};
+$('manualList').onclick=async event=>{
+ const id=event.target.dataset.remove;
+ if(!id||!confirm('移除 '+id+' 的登记？历史记录会保留。'))return;
+ try{
+  await api(role,{manage:'remove',id});
+  if(me===id)change(role,state.identity,peer);
+  await load();showManaged();$('agentError').textContent='';
+ }catch(e){$('agentError').textContent=e.message;}
+};
 $('identity').onchange=e=>{const [r,m]=e.target.value.split('/');change(r,m,'');$('send').disabled=true;load()};
 $('routes').onclick=e=>{const b=e.target.closest('button');if(!busy&&b&&state?.role===role){if(b.dataset.self)return go(1);if(peer!==b.dataset.id)change(role,me,b.dataset.id);if(view===1||view===3)go(2);render()}};
 $('feed').onclick=e=>{if(state?.role===role&&e.target.dataset.reply){reply=e.target.dataset.reply;$('quote').textContent='↳ '+state.messages.find(m=>m.id===reply).text.slice(0,50)+'　× 取消';input.focus()}};
@@ -322,7 +382,7 @@ function draw(){
 document.querySelector('.chart').onclick=e=>{
  const b=e.target.closest('button');if(!b||busy||!state)return;
  const own=b.dataset.role===role;
- if(own&&state.identity&&b.dataset.agent!==me)return; if(own&&b.dataset.agent!==me)change(role,b.dataset.agent,'');
+ if(own&&state.identity&&b.dataset.agent!==state.identity&&!state.agents?.some(a=>a.active&&a.id===b.dataset.agent))return; if(own&&b.dataset.agent!==me)change(role,b.dataset.agent,'');
  if(!own&&b.dataset.agent!==peer)change(role,me,b.dataset.agent);
  go(2);render()
 }

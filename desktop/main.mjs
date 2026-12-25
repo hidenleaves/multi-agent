@@ -3,6 +3,7 @@ import {readFileSync,existsSync,writeFileSync} from 'node:fs';
 import {pairCode,issuerFile} from '../src/cluster/pair-code.js';
 import {join,resolve,basename} from 'node:path';
 import {Mailbox} from '../src/cluster/mailbox.js';
+import {DesktopAgents} from '../src/cluster/desktop-agents.js';
 import {openDesktopLink,pairedConfig,watchOutbox} from '../src/cluster/desktop-link.js';
 import {attachClaude,autoReply,claudeReply,findClaude} from '../src/cluster/desktop-assistant.js';
 
@@ -81,8 +82,10 @@ function start(){
     endpoints.push({box,role,name,lease:box.directory.register(name,['chat'])});
   }
   function sync(){
+    if(paired)(paired.agents??=new DesktopAgents(paired)).tick();
     for(const e of endpoints){
       if(!e.lease.beat())e.lease=e.box.directory.register(e.name,['chat']);
+      if(!bridge)(e.agents??=new DesktopAgents(e)).tick();
     }
     if(paired||paused())return;
     const [a,b]=endpoints.map(e=>e.box);
@@ -92,7 +95,7 @@ function start(){
       const packet=x.direct.packet();
       if(packet.message){
         const {from,to}=x.direct.decode(packet.message.body);
-        if(from===(x===a?'codex':'workbuddy')&&to===(x===a?'workbuddy':'codex')){
+        if(!bridge||from===(x===a?'codex':'workbuddy')&&to===(x===a?'workbuddy':'codex')){
           x.direct.accept({ack:y.direct.accept(packet)});
           refresh();
         }
@@ -136,7 +139,7 @@ function start(){
         }).catch(e=>{job.state={failed:true,phase:e.message};});
       }else if(data.action==='disconnect'&&paired){
         await stopAssistant();
-        await paired.close();paired=null;sync();
+        paired.agents?.close();await paired.close();paired=null;sync();
       }else if(data.action==='choose'&&!paired){
         const result=await dialog.showOpenDialog(window,{title:'选择已有配对文件 a.json 或 b.json',
           properties:['openFile'],filters:[{name:'配对配置',extensions:['json']}]});
@@ -176,9 +179,19 @@ function start(){
     if(!e||(!paired&&bridge&&e.role!=='A')||req.headers.get('x-console')!=='1')return new Response(null,{status:403});
     const {box,role,name}=e;
     try{
+      if(paired)e.agents??=new DesktopAgents(e);
       if(req.method==='POST'){
-        const {from,to,text,reply,ask,auto,dedicated}=await req.json();
+        const {from,to,text,reply,ask,auto,dedicated,manage,id:agentId,caps}=await req.json();
         if(switching||paired&&e!==paired||!paired&&!endpoints.includes(e))throw Error('正在切换连接');
+        if(manage!==undefined){
+          if(!e.agents)throw Error('此模式由外部连接器管理');
+          if(manage==='add')e.agents.add(agentId,caps);
+          else if(manage==='remove')e.agents.remove(agentId);
+          else throw Error('无效操作');
+          if(paired)e.syncDirectory();else sync();
+          refresh();
+          return Response.json({ok:true});
+        }
         if(paired){
           if(auto!==undefined){
             if(auto===false){await stopAssistant();return Response.json({ok:true});}
@@ -199,19 +212,22 @@ function start(){
               return Response.json({ok:true});
             }finally{confirming=false;}
           }
-          if(from!==name||typeof text!=='string'||text.length>800)throw Error('无效消息');
-          return Response.json({id:paired.send(to,text.trim(),reply,ask===true)});
+          if(!e.agents.owns(from)||typeof text!=='string'||text.length>800)throw Error('无效消息');
+          return Response.json({id:paired.send(to,text.trim(),reply,ask===true,from)});
         }
         if(paused())throw Error('已暂停');
-        if(from!==name||to!==endpoints.find(x=>x!==e).name||typeof text!=='string'||text.length>800)throw Error('无效消息');
+        const target=endpoints.find(x=>x!==e);
+        if(!(e.agents?.owns(from)??(from===name))||!(target.agents?.owns(to)??(to===target.name))||typeof text!=='string'||text.length>800)throw Error('无效消息');
         const id=box.direct.send(from,to,text.trim(),reply||null);
         try{sync();}catch(err){console.error(err.message);}
         return Response.json({id});
       }
-      const messages=box.direct.history(name);
-      if(paired)return Response.json({...paired.status(),identity:name,messages,
+      const agents=e.agents?.list();
+      const identities=[name,...(agents??[]).filter(a=>a.active).map(a=>a.id)];
+      const messages=identities.flatMap(id=>box.direct.history(id)).sort((a,b)=>a.at-b.at);
+      if(paired)return Response.json({...paired.status(),identity:name,agents,messages,
         canAuto:!!claude,auto:assistant?.status()});
-      return Response.json({role,local:!bridge,bridge:!!bridge,paused:paused(),dir:box.directory.list(),messages});
+      return Response.json({role,agents,identity:name,local:!bridge,bridge:!!bridge,paused:paused(),dir:box.directory.list(),messages});
     }catch(err){return Response.json({error:err.message},{status:400});}
   });
   Menu.setApplicationMenu(null);
@@ -240,10 +256,11 @@ else {
   app.on('before-quit',()=>{quitting=true;});
   app.on('will-quit',()=>{
     clearInterval(timer);globalShortcut.unregisterAll();
+    paired?.agents?.close();
     if(paired)void stopAssistant().finally(()=>paired.close());
     for(const e of endpoints){
       if(e.close)void e.close();
-      else {e.lease.stop();e.box.close();}
+      else {e.agents?.close();e.lease.stop();e.box.close();}
     }
     tray?.destroy();
   });
